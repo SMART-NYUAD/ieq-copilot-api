@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import List
 
 try:
@@ -32,6 +34,40 @@ def _query_instruction(model_name: str) -> str:
     return _BGE_QUERY_INSTRUCTION if "bge" in model_name.lower() else ""
 
 
+# The weights are ~1.3 GB and were being pulled from the Hugging Face hub at *runtime*: the
+# process-level cache above is per-process, so every uvicorn `--reload` restart re-resolved
+# the model, and a container recreated by `docker compose up` had no cache to resolve against
+# at all. The model is a build-time asset, not a request-time one — `EMBEDDING_MODEL_DIR`
+# holds a fully materialised copy (see `scripts/download_embedding_model.py`, run from the
+# Dockerfile) and loading from a directory that exists never touches the network.
+#
+# The directory lives OUTSIDE the repo root by default under Docker, because compose
+# bind-mounts `./:/app` and would shadow anything baked under /app.
+_DEFAULT_MODEL_DIR = str(Path(__file__).resolve().parent.parent / "models")
+
+
+def model_dir() -> Path:
+    """Directory holding locally materialised embedding models."""
+    return Path(os.getenv("EMBEDDING_MODEL_DIR", _DEFAULT_MODEL_DIR)).expanduser()
+
+
+def local_model_path(model_name: str = _DEFAULT_MODEL) -> Path:
+    """Where a given hub id is stored locally. ``/`` is not a path separator here."""
+    return model_dir() / model_name.replace("/", "__")
+
+
+def resolve_model_source(model_name: str = _DEFAULT_MODEL) -> str:
+    """The local directory when it has been materialised, else the hub id.
+
+    Falling back to the hub id keeps a fresh checkout working without a download step;
+    it just pays the download once per process instead of never.
+    """
+    candidate = local_model_path(model_name)
+    if (candidate / "config.json").is_file():
+        return str(candidate)
+    return model_name
+
+
 def embed_texts(texts: List[str], model_name: str = _DEFAULT_MODEL) -> List[List[float]]:
     """Embed PASSAGES (documents) for storage — no instruction prefix.
 
@@ -47,7 +83,9 @@ def embed_texts(texts: List[str], model_name: str = _DEFAULT_MODEL) -> List[List
 
     try:
         if model_name not in _EMBEDDING_MODEL_CACHE:
-            _EMBEDDING_MODEL_CACHE[model_name] = SentenceTransformer(model_name)
+            _EMBEDDING_MODEL_CACHE[model_name] = SentenceTransformer(
+                resolve_model_source(model_name)
+            )
         model = _EMBEDDING_MODEL_CACHE[model_name]
         embeddings = model.encode(
             texts,
