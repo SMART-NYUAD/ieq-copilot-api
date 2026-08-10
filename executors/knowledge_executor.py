@@ -342,6 +342,20 @@ def _readings_from_live_data(live_sensor_data: Any) -> Dict[str, Any]:
     )
 
 
+def _peaks_from_live_data(live_sensor_data: Any) -> Dict[str, Any]:
+    """Metric -> highest value over the window, from the same payload.
+
+    The knowledge path grounds its answer in whatever the pre-fetch returned, peaks
+    included, so it grades them for the same reason the DB path does — see
+    threshold_assessment.peaks_from_rows.
+    """
+    if not isinstance(live_sensor_data, dict):
+        return {}
+    return threshold_assessment.peaks_from_rows(
+        live_sensor_data.get("rows") or [], live_sensor_data.get("metric")
+    )
+
+
 def _merge_guideline_records(
     primary: List[Dict[str, Any]], extra: List[Dict[str, Any]]
 ) -> List[Dict[str, Any]]:
@@ -382,6 +396,7 @@ def build_knowledge_grounding(
     guideline of 0.061 ppm. Same conversation, same reading, opposite verdicts.
     """
     readings = _readings_from_live_data(live_sensor_data)
+    peaks = _peaks_from_live_data(live_sensor_data)
     effective_records = list(guideline_records or [])
     if readings:
         # Deterministic lookup by metric name — the same call the DB path makes. Semantic
@@ -408,7 +423,10 @@ def build_knowledge_grounding(
     numbered_sources_block, indexed_sources = build_numbered_sources_block(effective_records)
     assessment = (
         threshold_assessment.build_assessment_section(
-            readings, indexed_sources, compliance_detail=role_wants_compliance_detail(role)
+            readings,
+            indexed_sources,
+            compliance_detail=role_wants_compliance_detail(role),
+            peaks=peaks,
         )
         if readings
         else ""

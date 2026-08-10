@@ -67,6 +67,11 @@ already resolved every comparison. It is arithmetic done for you, not a suggesti
   never substitute another one — a source that publishes both an annual and a 24-hour
   figure has had the applicable one selected for you, and quoting the annual limit against
   one day's reading is a false comparison even when the number is real.
+- The section grades each metric's HIGHEST reading over the period as well as its headline
+  value, so a peak is not yours to judge either. A peak the section reports as within the
+  limit IS within it: never call it elevated, high, "a bit above what is recommended", or
+  approaching anything. When the section says a peak went above the limit while the average
+  stayed within, say both — the average is not the whole answer.
 - When a verdict line says the limit is an OUTDOOR ambient one applied for reference, say so
   in the answer. Do not report an indoor space as breaching a standard written for outdoor
   air without that qualification.

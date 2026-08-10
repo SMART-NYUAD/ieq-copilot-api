@@ -497,6 +497,147 @@ class RegulatoryOutranksResearchTests(unittest.TestCase):
         self.assertFalse(a.ambient_basis)
 
 
+class WindowPeakTests(unittest.TestCase):
+    """The window's highest reading is graded, not left for the model to judge.
+
+    An occupant asking "how is the air quality today?" was told CO2 was "peaking at 458 ppm
+    this afternoon, which is a bit above what's recommended for ideal indoor air quality" --
+    against RESET Air's 1000 ppm, in a window whose computed verdict in the same prompt was
+    *within*. The mean was graded and the peak was not, and the peak is the number the answer
+    quotes: `co2_max` on the aggregate row and `peak_value` in `metric_trends` both reach the
+    model. An ungraded number gets graded from memory, which is the failure this whole module
+    exists to prevent -- it had simply never been applied to the extremes.
+
+    It is also a real miss in the other direction: a window averaging 820 ppm with a
+    1180 ppm peak reported as "within" describes a breach as clean.
+    """
+
+    AGG_ROW = {
+        "lab_space": "smart_lab",
+        "reading_count": 24,
+        "co2": 430.0, "co2_min": 401.0, "co2_max": 458.0, "co2_stddev": None,
+        "pm25": 6.0, "pm25_min": 2.0, "pm25_max": 9.0, "pm25_stddev": None,
+    }
+
+    def test_peaks_are_read_off_a_multi_metric_aggregate_row(self):
+        self.assertEqual(
+            ta.peaks_from_rows([self.AGG_ROW]), {"co2": 458.0, "pm25": 9.0}
+        )
+
+    def test_peaks_are_read_off_a_single_metric_aggregate_row(self):
+        self.assertEqual(
+            ta.peaks_from_rows([{"avg_value": 600, "max_value": 900}], "co2"), {"co2": 900}
+        )
+
+    def test_a_bucketed_series_yields_its_highest_bucket(self):
+        rows = [
+            {"bucket": "2026-08-10T09:00", "co2": 430.0},
+            {"bucket": "2026-08-10T10:00", "co2": 1180.0},
+            {"bucket": "2026-08-10T11:00", "co2": 520.0},
+        ]
+        self.assertEqual(ta.peaks_from_rows(rows), {"co2": 1180.0})
+
+    def test_a_single_moment_row_has_no_peak(self):
+        self.assertEqual(
+            ta.peaks_from_rows([{"co2": 453, "bucket": "2026-08-10T12:00"}]), {}
+        )
+
+    def test_a_peak_equal_to_the_headline_value_is_not_reported(self):
+        a = ta.assess_metric("co2", 430.0, SOURCES, peak=430.0)
+        self.assertIsNone(a.peak_value)
+        self.assertIsNone(a.peak_status)
+
+    def test_a_peak_within_the_limit_is_stated_as_within(self):
+        a = ta.assess_metric("co2", 430.0, SOURCES, peak=458.0)
+        self.assertEqual(a.status, ta.STATUS_WITHIN)
+        self.assertEqual(a.peak_status, ta.STATUS_WITHIN)
+        self.assertFalse(a.peak_worse_than_average)
+
+    def test_a_peak_over_the_limit_is_flagged_though_the_average_is_within(self):
+        a = ta.assess_metric("co2", 820.0, SOURCES, peak=1180.0)
+        self.assertEqual(a.status, ta.STATUS_WITHIN)
+        self.assertEqual(a.peak_status, ta.STATUS_EXCEEDS)
+        self.assertTrue(a.peak_worse_than_average)
+
+    def _block(self, readings, peaks, compliance_detail):
+        return ta.build_assessment_section(
+            readings, SOURCES, compliance_detail=compliance_detail, peaks=peaks
+        )
+
+    def test_the_reported_answer_cannot_be_written_from_the_compliance_block(self):
+        block = self._block({"co2": 430.0}, {"co2": 458.0}, True)
+        self.assertIn("458 ppm", block)
+        self.assertIn("also within that limit", block)
+        self.assertIn("1000 ppm", block)
+
+    def test_the_occupant_block_binds_the_peak_it_used_to_leave_loose(self):
+        # The collapsed sentence names metrics without values, so the peak the answer is
+        # about to print needs the claim to cover it explicitly.
+        block = self._block({"co2": 430.0, "pm25": 6.0}, {"co2": 458.0, "pm25": 9.0}, False)
+        self.assertIn("including each metric's highest reading over the period", block)
+        self.assertIn("CO2", block)
+        # No threshold figure or standards name leaks into the plain form.
+        self.assertNotIn("1000 ppm", block)
+        self.assertNotIn("RESET", block)
+
+    def test_the_peaks_clause_is_absent_when_no_peak_was_graded(self):
+        block = self._block({"co2": 430.0, "pm25": 6.0}, {}, False)
+        self.assertIn("Everything else measured is within its recommended range:", block)
+        self.assertNotIn("highest reading", block)
+
+    def test_the_peaks_clause_is_absent_when_one_collapsed_peak_is_ungraded(self):
+        block = self._block({"co2": 430.0, "pm25": 6.0}, {"co2": 458.0}, False)
+        self.assertNotIn("highest reading over the period", block)
+
+    def test_a_metric_whose_peak_exceeds_is_never_collapsed_as_fine(self):
+        block = self._block({"co2": 820.0}, {"co2": 1180.0}, False)
+        self.assertNotIn("Everything else measured is within", block)
+        self.assertIn("1180 ppm", block)
+        self.assertIn("went above what is recommended", block)
+
+    def test_the_overall_line_does_not_call_a_peaked_window_clean(self):
+        for detail in (True, False):
+            block = self._block({"co2": 820.0}, {"co2": 1180.0}, detail)
+            self.assertNotIn("OVERALL: nothing measured exceeds", block)
+            self.assertIn("peaked above the limit", block)
+
+    def test_an_index_metric_takes_no_peak_verdict(self):
+        # 0-100 higher-is-better: the maximum is the BEST bucket, so grading it as a peak
+        # would report the day's best moment as its verdict.
+        a = ta.assess_metric("iaq", 42.0, SOURCES, peak=95.0)
+        self.assertIsNone(a.peak_status)
+
+    def test_an_unrated_metric_takes_no_peak_verdict(self):
+        a = ta.assess_metric("temperature", 23.0, SOURCES, peak=29.0)
+        self.assertEqual(a.status, ta.STATUS_UNRATED)
+        self.assertIsNone(a.peak_status)
+
+    def test_the_executor_grades_the_peak_it_puts_in_the_prompt(self):
+        # The wiring, not the arithmetic: the aggregate row that carries `co2_max` into
+        # Measured Room Facts must be the same row the assessment reads its peak from.
+        from executors.db_query_executor import _build_db_context_data
+
+        payload = {"metric": None, "rows": [self.AGG_ROW]}
+        for detail, expected in ((True, "1180 ppm"), (False, "1180 ppm")):
+            context = _build_db_context_data(
+                payload=payload,
+                backend_semantic_state=None,
+                knowledge_cards=None,
+                numbered_sources_block="",
+                rows=[{**self.AGG_ROW, "co2": 820.0, "co2_max": 1180.0}],
+                indexed_sources=SOURCES,
+                role="facility_manager" if detail else "occupant",
+            )
+            self.assertIn(expected, context)
+            self.assertIn("peaked above the limit", context)
+
+    def test_peaks_are_optional_everywhere(self):
+        # Every existing caller passes readings only; nothing may change for them.
+        self.assertEqual(
+            ta.build_assessment_section(LIBRA_LAB, SOURCES),
+            ta.build_assessment_section(LIBRA_LAB, SOURCES, peaks={}),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

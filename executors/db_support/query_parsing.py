@@ -245,7 +245,7 @@ def extract_temporal_comparison_windows(
     or None if both periods cannot be resolved.
     """
     q = str(question or "").strip().lower()
-    now = datetime.now(db_time_windows.target_tz())
+    now = db_time_windows.now()
 
     current_start: Optional[datetime] = None
     current_end: Optional[datetime] = None
@@ -380,13 +380,6 @@ def _latest_user_question(question: str) -> str:
     return str(question or "").strip()
 
 
-def _cap_window_end_at_now(start: datetime, end: datetime, now: datetime) -> datetime:
-    """Avoid reporting/using future bounds when the requested window reaches into the future."""
-    if start <= now < end:
-        return now
-    return end
-
-
 def _month_start(year: int, month: int) -> datetime:
     return datetime(year, month, 1, tzinfo=db_time_windows.target_tz())
 
@@ -512,15 +505,15 @@ def _range_window(
     """Build an inclusive day-range window from two parsed bounds.
 
     The end day is covered in full (window end = end day + 1 day). Returns ``None``
-    for a reversed range (end before start). The window end is capped at ``now`` when
-    the range reaches into the future.
+    for a reversed range (end before start). A range reaching into the future is capped
+    by ``_cap_window_end_at_future`` in ``extract_time_window``, not here — see its
+    docstring for why every trim lives in one place.
     """
     if end_dt < start_dt:
         return None
     end_inclusive = end_dt + timedelta(days=1)
-    capped_end = _cap_window_end_at_now(start_dt, end_inclusive, now)
     label = f"{start_dt.strftime('%b %d, %Y')} – {end_dt.strftime('%b %d, %Y')}"
-    return start_dt, capped_end, label
+    return start_dt, end_inclusive, label
 
 
 def _same_month_range(
@@ -593,13 +586,46 @@ def _parse_date_range(
 
 
 def extract_time_window(question: str, default_hours: int = 24) -> Tuple[datetime, datetime, str]:
-    """Resolve the question's time window, clamped to a sane maximum span.
+    """Resolve the question's time window, then apply every guard that can trim it.
 
-    The clamp is the one guard against a single question fanning out into an unbounded
-    number of hourly buckets upstream.
+    Two guards trim a resolved window, and BOTH belong here, together, because both change
+    what the answer is entitled to claim. ``_clamp_window_span`` bounds the fan-out of
+    hourly buckets; ``_cap_window_end_at_future`` refuses to query past the present.
+
+    They used to live in different layers — the span clamp here, the future cap scattered
+    across six parsing branches — and only one of them annotated the label. So a question
+    about a week still in progress came back labelled as the whole week: asked on August
+    10th, "the second week of August" resolved to Aug 8-15, was silently cut to Aug 8-10,
+    and handed the answer LLM the label "second week of August 2026" for two days of data.
+    That is the ``_clamp_window_span`` docstring's own warning ("the answer claims a range
+    it never read") reproduced by the guard that did not follow its rule, and it is the
+    same defect as the May 7th snapshot in CLAUDE.md: a window and its label decided in
+    different places.
     """
     start, end, label = _resolve_time_window(question, default_hours)
+    start, end, label = _cap_window_end_at_future(start, end, label)
     return _clamp_window_span(start, end, label)
+
+
+def _cap_window_end_at_future(
+    start: datetime, end: datetime, label: str
+) -> Tuple[datetime, datetime, str]:
+    """Trim a window that reaches into the future, and say so in the label.
+
+    A named period that has not finished yet is not the period the user named — it is its
+    completed prefix — and the label is what tells the answer which of the two it is
+    holding. "(so far)" is the whole annotation: it reads correctly on every label that
+    can reach it ("August 2026 (so far)", "second week of August 2026 (so far)") and it
+    costs one clause.
+
+    Labels that already end at the present ("today", "this week", the relative windows)
+    never reach the cap — their branches build ``end`` as now, so there is no future to
+    trim and no annotation to add.
+    """
+    moment = db_time_windows.now()
+    if not start <= moment < end:
+        return start, end, label
+    return start, moment, f"{label} (so far)"
 
 
 def _clamp_window_span(
@@ -620,7 +646,7 @@ def _clamp_window_span(
 
 def _resolve_time_window(question: str, default_hours: int = 24) -> Tuple[datetime, datetime, str]:
     q = _latest_user_question(question).lower()
-    now = datetime.now(db_time_windows.target_tz())
+    now = db_time_windows.now()
     month_names = [m.lower() for m in calendar.month_name if m]
     month_abbr = [m.lower() for m in calendar.month_abbr if m]
     month_lookup = {name: idx + 1 for idx, name in enumerate(month_names)}
@@ -665,7 +691,6 @@ def _resolve_time_window(question: str, default_hours: int = 24) -> Tuple[dateti
         else:
             start = month_start + timedelta(days=7 * _WEEK_OF_MONTH_ORDINALS[ordinal])
         end = min(start + timedelta(days=7), month_end)
-        end = _cap_window_end_at_now(start, end, now)
         label = f"{ordinal} week of {month_start.strftime('%B %Y')}"
         return start, end, label
 
@@ -682,7 +707,7 @@ def _resolve_time_window(question: str, default_hours: int = 24) -> Tuple[dateti
         year = _resolve_year_for_month(month, explicit_year, now)
         try:
             start = datetime(year, month, day, tzinfo=db_time_windows.target_tz())
-            end = _cap_window_end_at_now(start, start + timedelta(days=1), now)
+            end = start + timedelta(days=1)
             return start, end, start.strftime("%B %d, %Y")
         except ValueError:
             pass
@@ -695,7 +720,7 @@ def _resolve_time_window(question: str, default_hours: int = 24) -> Tuple[dateti
         year = _resolve_year_for_month(month, explicit_year, now)
         try:
             start = datetime(year, month, day, tzinfo=db_time_windows.target_tz())
-            end = _cap_window_end_at_now(start, start + timedelta(days=1), now)
+            end = start + timedelta(days=1)
             return start, end, start.strftime("%B %d, %Y")
         except ValueError:
             pass
@@ -707,7 +732,7 @@ def _resolve_time_window(question: str, default_hours: int = 24) -> Tuple[dateti
         day = int(iso_match.group(3))
         try:
             start = datetime(year, month, day, tzinfo=db_time_windows.target_tz())
-            end = _cap_window_end_at_now(start, start + timedelta(days=1), now)
+            end = start + timedelta(days=1)
             return start, end, start.strftime("%B %d, %Y")
         except ValueError:
             pass
@@ -722,7 +747,7 @@ def _resolve_time_window(question: str, default_hours: int = 24) -> Tuple[dateti
         month_end = datetime(year + 1, 1, 1, tzinfo=db_time_windows.target_tz()) if month == 12 else datetime(
             year, month + 1, 1, tzinfo=db_time_windows.target_tz()
         )
-        end = _cap_window_end_at_now(start, month_end, now)
+        end = month_end
         return start, end, start.strftime("%B %Y")
 
     if re.search(r"\b(last|past)\s+hour\b", q):
