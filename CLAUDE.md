@@ -452,6 +452,31 @@ Four rules earn their place, each from a wrong answer:
 - **A threshold's averaging basis travels with its figure.** `threshold_condition` ("24-hour mean guideline", "Grade A, occupied hours") is carried through `indexed_sources` onto the rendered verdict line, and `build_numbered_sources_block` prints each source's actual published figure beside its label. Both exist because the block used to give the model a bare source name — `[14] WHO Global Air Quality Guidelines 2021 — Standard` — and then instruct it to cite a number it had never been shown. It filled the gap from memory, in the way memory does: WHO's **annual** mean of 5 µg/m³ quoted against a single day's reading, and a WHO TVOC limit rendered as "100 ppb = 0.1 ppm" when the record says 0.061 ppm. Both numbers were plausible; neither was in the evidence, so the *never state a threshold that does not appear here* rule had nothing to bite on. A limit quoted under the wrong basis is a wrong limit even when the digits are real.
 - **A hard limit outranks a comfort-band edge.** `threshold_type` `max`/`min` is a limit; `range_max`/`range_min` is the top of an optimal band. 54.8 %RH is above EPA's 50 % optimal top but well under ASHRAE's 65 % limit — treating those alike flags an ordinary room. Band edges only decide when a metric has no hard limit, and then report as *outside optimal range*.
 
+**The window's peak is graded too, because it is also in the answer.** Only the headline
+value used to be. A window summary hands the model *two* numbers per metric — the mean, and
+the peak, which arrives twice (`{metric}_max` on the aggregate row, `peak_value` in
+`metric_trends`) — and an ungraded number is a number the model grades itself, from memory.
+An occupant asking *"how is the air quality today?"* was told CO2 was *"peaking at 458 ppm
+this afternoon, which is a bit above what's recommended for ideal indoor air quality"*
+against RESET Air's **1000 ppm**, in a window whose computed verdict, in the same prompt,
+was *within*. Nothing was wrong with the verdict; the sentence was simply about a number no
+verdict covered. `peaks_from_rows` reads the peak from all three row shapes an aggregate,
+a single-metric aggregate and a bucketed series produce, and `assess_metric` grades it
+against the same governing threshold, carrying `peak_value`/`peak_status`. This also closes
+a real miss in the other direction: a window averaging 820 ppm with a 1180 ppm peak
+reported as `within` with nothing said about the breach. A metric whose peak is worse than
+its mean **is no longer collapsible into "everything else is fine"** — it keeps its own line
+for every audience, and the OVERALL line says so. Index metrics take no peak verdict: on a
+0–100 higher-is-better scale the maximum is the day's *best* bucket.
+
+The occupant/executive collapse is where this bit hardest, and the fix has to be computed
+rather than instructed. The plain form drops values by design, so a collapsed metric was a
+bare name — nothing in the prompt bound the number the answer was about to print. The
+collapsed sentence now reads *"…within its recommended range, including each metric's
+highest reading over the period"*, and that clause is **only emitted once every collapsed
+metric's peak has actually been graded and come back within**. It is a computed claim, not
+a reassurance; where the peaks are unknown, the old wording stands.
+
 Index metrics (IEQ/IAQ/ITC/IAC/IIL) get their own vocabulary — `POOR`/`FAIR`/`GOOD` against the 0–100 bands — because nothing is "exceeded" when a score is low, and `EXCEEDS` invited the model to describe 0/100 as a breached limit rather than the worst possible score.
 
 **The assessment is rendered for the audience.** `build_assessment_section(..., compliance_detail=)`

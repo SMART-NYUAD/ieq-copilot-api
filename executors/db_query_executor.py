@@ -618,6 +618,17 @@ def _latest_reading_row(
     return threshold_assessment.readings_from_rows(rows, fallback_metric)
 
 
+def _window_peaks(
+    rows: Optional[List[Dict[str, Any]]], fallback_metric: Optional[str] = None
+) -> Dict[str, Any]:
+    """The window's highest reading per metric, graded alongside the headline value.
+
+    See threshold_assessment.peaks_from_rows: the peak reaches the answer through
+    ``metric_trends`` and the ``{metric}_max`` columns whether or not anything grades it.
+    """
+    return threshold_assessment.peaks_from_rows(rows, fallback_metric)
+
+
 def _citable_records(
     guideline_records: Optional[List[Dict[str, Any]]],
     rows: Optional[List[Dict[str, Any]]],
@@ -690,6 +701,7 @@ def _build_db_context_data(
         _latest_reading_row(rows, (payload or {}).get("metric")),
         indexed_sources or [],
         compliance_detail=compliance_detail,
+        peaks=_window_peaks(rows, (payload or {}).get("metric")),
     )
     return build_grounded_context_sections(
         measured_room_facts=payload if compliance_detail else _plainify_payload(payload),

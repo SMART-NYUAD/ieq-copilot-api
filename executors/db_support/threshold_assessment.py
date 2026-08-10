@@ -161,10 +161,32 @@ class MetricAssessment:
     threshold_condition: Optional[str] = None
     # True when no indoor standard covered this metric and an outdoor ambient one was used.
     ambient_basis: bool = False
+    # The window's highest reading for this metric, graded against the same governing
+    # threshold as the headline value. A window summary hands the model a mean AND a peak
+    # (`co2_max` on the aggregate row, `peak_value` in `metric_trends`), and only the mean
+    # used to be graded — so the peak was the one number in the answer with no computed
+    # verdict attached to it, which is exactly the gap this module exists to close.
+    peak_value: Optional[float] = None
+    peak_status: Optional[str] = None
 
     @property
     def is_index(self) -> bool:
         return self.metric in _INDEX_METRICS
+
+    @property
+    def peak_worse_than_average(self) -> bool:
+        """The headline value is fine but the window's highest reading is worse."""
+        if self.peak_status in (None, STATUS_WITHIN):
+            return False
+        return _STATUS_RANK.get(self.peak_status, 9) < _STATUS_RANK.get(self.status, 9)
+
+    @property
+    def needs_attention(self) -> bool:
+        """Whether this metric may be collapsed into "everything else is fine"."""
+        return (
+            self.status not in (STATUS_WITHIN, STATUS_GOOD)
+            or self.peak_worse_than_average
+        )
 
 
 def _classify_index(value: float) -> tuple[str, str]:
@@ -199,10 +221,22 @@ def _has_any_threshold(metric: str, indexed_sources: Iterable[Dict[str, Any]]) -
     )
 
 
+def _grade_against(numeric: float, threshold: float, hard_limit: bool) -> str:
+    """The verdict for one number against one already-chosen threshold."""
+    if not hard_limit:
+        return STATUS_OUTSIDE_BAND if numeric > threshold else STATUS_WITHIN
+    if numeric > threshold:
+        return STATUS_EXCEEDS
+    if threshold > 0 and numeric >= threshold * _NEAR_FRACTION:
+        return STATUS_NEAR
+    return STATUS_WITHIN
+
+
 def assess_metric(
     metric: str,
     value: Any,
     indexed_sources: Iterable[Dict[str, Any]],
+    peak: Any = None,
 ) -> Optional[MetricAssessment]:
     canonical = metric_registry.resolve_metric(metric)
     spec = metric_registry.METRICS.get(canonical)
@@ -274,14 +308,20 @@ def assess_metric(
     graded = hard or sources
     strictest = min(graded, key=lambda s: float(s["threshold_value"]))
     threshold = float(strictest["threshold_value"])
-    if not hard:
-        status = STATUS_OUTSIDE_BAND if numeric > threshold else STATUS_WITHIN
-    elif numeric > threshold:
-        status = STATUS_EXCEEDS
-    elif threshold > 0 and numeric >= threshold * _NEAR_FRACTION:
-        status = STATUS_NEAR
-    else:
-        status = STATUS_WITHIN
+    status = _grade_against(numeric, threshold, bool(hard))
+
+    # The window's peak is graded against the same threshold, so the highest reading in the
+    # answer arrives with a verdict instead of being left for the model to judge. A peak
+    # equal to the mean (a single-bucket window) carries no information and is dropped.
+    peak_numeric: Optional[float] = None
+    peak_status: Optional[str] = None
+    try:
+        candidate = float(peak)
+    except (TypeError, ValueError):
+        candidate = None
+    if candidate is not None and candidate > numeric:
+        peak_numeric = candidate
+        peak_status = _grade_against(candidate, threshold, bool(hard))
 
     return MetricAssessment(
         metric=canonical, display=display, value=numeric, unit=unit, status=status,
@@ -289,18 +329,26 @@ def assess_metric(
         source_index=strictest.get("index"), source_label=strictest.get("source_label"),
         threshold_condition=(str(strictest.get("threshold_condition") or "").strip() or None),
         ambient_basis=ambient_basis,
+        peak_value=peak_numeric, peak_status=peak_status,
     )
 
 
 def assess_readings(
     readings: Dict[str, Any],
     indexed_sources: Iterable[Dict[str, Any]],
+    peaks: Optional[Dict[str, Any]] = None,
 ) -> List[MetricAssessment]:
-    """Assess every readable metric, worst status first."""
+    """Assess every readable metric, worst status first.
+
+    ``peaks`` is the per-metric maximum over the same window (see :func:`peaks_from_rows`),
+    graded against the same governing threshold so the highest reading is not the one number
+    in the answer without a verdict.
+    """
     sources = list(indexed_sources or [])
+    peak_by_metric = peaks or {}
     out: List[MetricAssessment] = []
     for metric, value in (readings or {}).items():
-        assessment = assess_metric(metric, value, sources)
+        assessment = assess_metric(metric, value, sources, peak=peak_by_metric.get(metric))
         if assessment is not None:
             out.append(assessment)
     out.sort(key=lambda a: (_STATUS_RANK.get(a.status, 9), a.metric))
@@ -335,6 +383,14 @@ _PLAIN_VERBS = {
     STATUS_NEAR: "is close to the recommended limit",
     STATUS_WITHIN: "is within the recommended range",
     STATUS_OUTSIDE_BAND: "is outside the ideal range, though not over a hard limit",
+}
+
+# The same verdicts said of a single high reading rather than of the metric overall.
+_PLAIN_PEAK_VERBS = {
+    STATUS_EXCEEDS: "went above what is recommended",
+    STATUS_NEAR: "came close to the recommended limit",
+    STATUS_WITHIN: "stayed within the recommended range",
+    STATUS_OUTSIDE_BAND: "was outside the ideal range, though not over a hard limit",
 }
 
 
@@ -373,6 +429,15 @@ def _render_plain(assessments: List[MetricAssessment]) -> List[str]:
                 f"this reading, so it could not be checked. Status: {a.status}."
             )
             continue
+        if a.peak_worse_than_average:
+            peak = f"{_format_value(a.peak_value)} {a.unit}".strip()
+            lines.append(
+                f"- {_plain_display(a)} averaged {value} — {_PLAIN_VERBS[a.status]}, "
+                f"but its highest reading over the period, {peak}, "
+                f"{_PLAIN_PEAK_VERBS[a.peak_status]}{citation}. "
+                f"Status: {a.status}, peak {a.peak_status}."
+            )
+            continue
         if a.status == STATUS_WITHIN:
             fine.append(_plain_display(a))
             continue
@@ -382,10 +447,36 @@ def _render_plain(assessments: List[MetricAssessment]) -> List[str]:
         )
     if fine:
         # Stated as a fact the answer may repeat, and true of every metric it names.
+        #
+        # The peaks clause is what stops the collapse from being a hole. Collapsing drops
+        # the values, but the window's highs are still in Measured Room Facts and in
+        # `metric_trends` — so an occupant answer quoted "CO2 peaking at 458 ppm, a bit
+        # above what's recommended" while this very section said CO2 was within range. The
+        # metric name alone did not bind the number the answer was about to print. Nothing
+        # here is asserted on the model's behalf: the clause is only added once every
+        # collapsed metric's peak has actually been graded and come back within range.
+        peaks_covered = _peaks_graded_within(assessments)
+        scope = (
+            ", including each metric's highest reading over the period"
+            if peaks_covered
+            else ""
+        )
         lines.append(
-            f"- Everything else measured is within its recommended range: {', '.join(fine)}."
+            f"- Everything else measured is within its recommended range{scope}: "
+            f"{', '.join(fine)}."
         )
     return lines
+
+
+def _peaks_graded_within(assessments: List[MetricAssessment]) -> bool:
+    """True when every collapsible metric had its peak graded and it came back within."""
+    collapsed = [
+        a for a in assessments
+        if not a.needs_attention and not a.is_index and a.threshold_value is not None
+    ]
+    if not collapsed:
+        return False
+    return all(a.peak_status == STATUS_WITHIN for a in collapsed)
 
 
 def render_assessment_block(
@@ -436,14 +527,43 @@ def render_assessment_block(
                 if a.ambient_basis
                 else ""
             )
+            # The window's high, graded against the same limit. Without it the peak was the
+            # one figure in the answer with no verdict beside it, and a mean-only assessment
+            # reported a window as "within" when its highest bucket was over the limit.
+            peak = ""
+            if a.peak_status:
+                peak_verb = {
+                    STATUS_EXCEEDS: "ABOVE that limit",
+                    STATUS_NEAR: "approaching that limit",
+                    STATUS_WITHIN: "also within that limit",
+                    STATUS_OUTSIDE_BAND: "outside the optimal range",
+                }[a.peak_status]
+                peak = (
+                    f" Highest reading over the period: "
+                    f"{_format_value(a.peak_value)} {a.unit}".rstrip()
+                    + f" — {peak_verb}."
+                )
             lines.append(
                 f"- {a.display} = {value} — {verb} of {threshold} "
                 f"({a.source_label}{basis}){citation}{ambient}. Status: {a.status}."
+                f"{peak}"
             )
 
     worst = min(assessments, key=lambda a: _STATUS_RANK.get(a.status, 9))
     over = [a.display for a in assessments if a.status == STATUS_EXCEEDS]
     poor = [a.display for a in assessments if a.status == STATUS_POOR]
+    # A metric whose average is fine but whose peak went over is neither "exceeding" nor
+    # something the overall verdict may call clean without qualification.
+    peaked = [
+        a.display for a in assessments
+        if a.peak_worse_than_average and a.peak_status == STATUS_EXCEEDS
+    ]
+    peak_clause = (
+        f" {', '.join(peaked)} stayed within on average but peaked above the limit "
+        "during the period, which the answer must say."
+        if peaked
+        else ""
+    )
     if over or poor:
         parts = []
         if over:
@@ -453,7 +573,12 @@ def render_assessment_block(
         lines += [
             "",
             f"OVERALL: {'; '.join(parts)} — the overall verdict must reflect this and "
-            "cannot be 'good', 'healthy' or 'no concerns'.",
+            f"cannot be 'good', 'healthy' or 'no concerns'.{peak_clause}",
+        ]
+    elif peaked:
+        lines += [
+            "",
+            f"OVERALL: no metric's average is over its limit.{peak_clause}",
         ]
     elif worst.status in (STATUS_NEAR, STATUS_FAIR):
         lines += ["", f"OVERALL: nothing over its limit; {worst.display} is the weakest point."]
@@ -511,6 +636,70 @@ def readings_from_rows(
     return readings
 
 
+def _numeric(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def peaks_from_rows(
+    rows: Optional[Iterable[Dict[str, Any]]],
+    fallback_metric: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Metric -> highest value over the window, from the row shapes that carry one.
+
+    The companion to :func:`readings_from_rows`, and it exists because the headline value is
+    not the only number that reaches the answer. A window summary hands the model an average
+    AND a maximum — ``co2_max`` on the aggregate row, ``peak_value`` in ``metric_trends`` —
+    and only the average was ever graded. An occupant answer then wrote "CO2 peaking at
+    458 ppm, a bit above what's recommended for ideal indoor air quality" about a window
+    whose computed verdict, in the same prompt, was *within* the 1000 ppm limit: an ungraded
+    number is a number the model grades itself, and it grades from memory.
+
+    Three shapes carry a peak. A multi-metric aggregate row has ``{metric}_max`` per metric;
+    a single-metric aggregate has a generic ``max_value``; a bucketed series has the peak
+    spread across its rows. A single-moment reading row has none, and returns nothing —
+    there is no window for a peak to be over.
+    """
+    materialized = [row for row in (rows or []) if isinstance(row, dict)]
+    if not materialized:
+        return {}
+
+    peaks: Dict[str, Any] = {}
+    latest = materialized[-1]
+
+    # Aggregate row: one `{metric}_max` column per metric in the pack.
+    for key, value in latest.items():
+        if not str(key).endswith("_max"):
+            continue
+        metric = str(key)[: -len("_max")]
+        if metric in latest and _numeric(value) is not None:
+            peaks[metric] = float(value)
+
+    # Single-metric aggregate: the peak is the generic `max_value` column.
+    metric = str(fallback_metric or "").strip()
+    if metric and not peaks and _numeric(latest.get("max_value")) is not None:
+        keys = {k for k in latest if k not in _NON_METRIC_ROW_KEYS}
+        if keys.issubset(_GENERIC_VALUE_KEYS):
+            peaks[metric] = float(latest["max_value"])
+
+    # Bucketed series: the peak is spread across the rows rather than named in one.
+    if len(materialized) > 1:
+        for row in materialized:
+            for key, value in row.items():
+                if key in _NON_METRIC_ROW_KEYS or str(key).endswith(("_max", "_min", "_stddev")):
+                    continue
+                numeric = _numeric(value)
+                if numeric is None:
+                    continue
+                current = peaks.get(key)
+                if current is None or numeric > current:
+                    peaks[key] = numeric
+
+    return peaks
+
+
 def governing_records(
     readings: Dict[str, Any],
     records: Optional[List[Dict[str, Any]]],
@@ -555,7 +744,9 @@ def build_assessment_section(
     readings: Dict[str, Any],
     indexed_sources: Iterable[Dict[str, Any]],
     compliance_detail: bool = True,
+    peaks: Optional[Dict[str, Any]] = None,
 ) -> str:
     return render_assessment_block(
-        assess_readings(readings, indexed_sources), compliance_detail=compliance_detail
+        assess_readings(readings, indexed_sources, peaks=peaks),
+        compliance_detail=compliance_detail,
     )
