@@ -10,5 +10,12 @@ services:
       - "8001:8001"
     volumes:
       - ./:/app
+      # The model itself is baked into the image at /opt/models. This volume only catches
+      # anything the hub layer still wants to fetch (a model other than the baked default,
+      # tokenizer metadata), so it survives container recreation instead of downloading again.
+      - hf-cache:/opt/hf-cache
     command: python -m uvicorn app_bootstrap:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app
     restart: unless-stopped
+
+volumes:
+  hf-cache:

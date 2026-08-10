@@ -19,7 +19,9 @@ measured failure:
 
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 TEST_DIR = os.path.dirname(__file__)
@@ -72,6 +74,51 @@ class QueryPassageAsymmetryTests(unittest.TestCase):
         self.assertEqual(embeddings._query_instruction("BAAI/bge-large-en-v1.5"),
                          embeddings._BGE_QUERY_INSTRUCTION)
         self.assertEqual(embeddings._query_instruction("sentence-transformers/all-MiniLM-L6-v2"), "")
+
+
+class LocalModelResolutionTests(unittest.TestCase):
+    """The weights load from disk, so no request path downloads them.
+
+    The process-level model cache is per-process: a uvicorn ``--reload`` restart threw it
+    away and re-pulled ~1.3 GB from the hub. ``resolve_model_source`` is what stops that.
+    """
+
+    def test_materialised_model_resolves_to_its_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / "BAAI__bge-large-en-v1.5"
+            local.mkdir()
+            (local / "config.json").write_text("{}")
+            with patch.dict(os.environ, {"EMBEDDING_MODEL_DIR": tmp}):
+                self.assertEqual(
+                    embeddings.resolve_model_source("BAAI/bge-large-en-v1.5"), str(local)
+                )
+
+    def test_missing_model_falls_back_to_the_hub_id(self):
+        # A fresh checkout with no download step must still work — it just pays once.
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"EMBEDDING_MODEL_DIR": tmp}):
+                self.assertEqual(
+                    embeddings.resolve_model_source("BAAI/bge-large-en-v1.5"),
+                    "BAAI/bge-large-en-v1.5",
+                )
+
+    def test_an_empty_directory_is_not_mistaken_for_a_model(self):
+        # `save()` is not atomic; a half-written directory must not be loaded offline.
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "BAAI__bge-large-en-v1.5").mkdir()
+            with patch.dict(os.environ, {"EMBEDDING_MODEL_DIR": tmp}):
+                self.assertEqual(
+                    embeddings.resolve_model_source("BAAI/bge-large-en-v1.5"),
+                    "BAAI/bge-large-en-v1.5",
+                )
+
+    def test_the_hub_id_is_not_read_as_a_path(self):
+        # "BAAI/bge-..." must not become a nested directory under the model dir.
+        with patch.dict(os.environ, {"EMBEDDING_MODEL_DIR": "/models"}):
+            self.assertEqual(
+                embeddings.local_model_path("BAAI/bge-large-en-v1.5"),
+                Path("/models/BAAI__bge-large-en-v1.5"),
+            )
 
 
 class RerankNudgeTests(unittest.TestCase):

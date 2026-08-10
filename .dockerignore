@@ -11,3 +11,6 @@ venv/
 .env
 rag_api.log
 rag_api.pid
+
+# Locally materialised embedding weights — the image bakes its own copy at /opt/models
+models/

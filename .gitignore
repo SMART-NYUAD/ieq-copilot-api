@@ -61,3 +61,5 @@ Thumbs.db
 .vscode/
 
 data/
+# Locally materialised embedding weights (see scripts/download_embedding_model.py)
+models/

@@ -458,6 +458,18 @@ bi-encoder limitation on two near-duplicate cards rather than quietly dropped.
 migration 003 already normalised. Two evidence stores disagreeing about what a metric is
 called cannot be joined or reasoned about together.
 
+**The weights are a build-time asset, not a request-time one.** `SentenceTransformer(model_name)`
+resolves a hub id over the network, and the model cache in `storage/embeddings.py` is
+per-process — so every uvicorn `--reload` restart re-resolved it, and a container recreated by
+`docker compose up` had no cache to resolve against at all, re-pulling ~1.3 GB. The Dockerfile
+now runs `scripts/download_embedding_model.py` at build time into `/opt/models`
+(`EMBEDDING_MODEL_DIR`), and `resolve_model_source` hands `SentenceTransformer` that directory
+instead of the hub id — loading from a directory that exists never touches the network. It is
+baked under `/opt` rather than `/app` because compose bind-mounts `./:/app` and would shadow it,
+and copied *before* the application code so a code edit does not invalidate the layer. With no
+local copy the hub id is still returned, so a fresh checkout works unchanged; it just pays the
+download once per process.
+
 Add cards with `python -m storage.seed_knowledge_cards` (`--list` to preview). It inserts by
 title, so it is safe to re-run.
 
@@ -611,6 +623,7 @@ All runtime settings come from `.env` (auto-loaded by `core_settings.py`) and th
 | `DISPLAY_UTC_OFFSET_HOURS` | UTC offset used for **both** parsing question dates and labelling timestamps (default: `4`, Gulf Standard Time). `time_windows.target_tz()` is the single source — never hardcode an offset |
 | `RAG_API_KEYS` | Comma-separated API keys accepted on `/query`, `/query/stream`, `/sensors/latest/{space}`, `/ifc/summary` (send `X-API-Key: <key>` or `Authorization: Bearer <key>`). **Unset by default, which leaves those endpoints open** and puts every caller in one shared conversation namespace; set it before exposing the service beyond localhost. Each key maps to a distinct caller id that owns its conversations — reusing another caller's `conversation_id` returns 403 |
 | `RAG_API_CORS_ALLOW_ORIGINS` / `RAG_API_CORS_ALLOW_CREDENTIALS` | CORS origins/credentials. Credentials are auto-disabled when origins are wildcarded (`*`), since browsers reject that combination — set explicit origins to use credentialed CORS |
+| `EMBEDDING_MODEL_DIR` | Directory holding the locally materialised embedding weights (default: `./models`; the Docker image bakes them at `/opt/models`). `resolve_model_source` loads from here when present, so no request path pulls ~1.3 GB from the Hugging Face hub — which is what a uvicorn `--reload` restart or a recreated container used to do. Populate it for a non-Docker run with `python scripts/download_embedding_model.py`. Absent, it falls back to the hub id and downloads once per process |
 | `IFC_MODEL_PATH` | Path to the IFC building model for `ifc_model_qa` (default: `./smart.ifc`) |
 | `DOWNLOAD_SPACE_SLUG` | Default `{slug}` for the `download_data` endpoint path when no space is named (default: `smart_lab`) |
 | `DOWNLOAD_DEFAULT_INTERVAL` | Default aggregation interval for `download_data` when none is named (default: `1h`, emitted to the frontend as `1hr`) |
