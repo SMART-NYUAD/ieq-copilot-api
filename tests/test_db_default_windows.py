@@ -13,6 +13,7 @@ if REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
 
 from fake_sensor_api import FakeSensorApiMixin
+from frozen_clock import frozen_clock
 from query_routing.intent_classifier import IntentType
 from executors.db_support.response_helpers import build_db_payload as _build_db_payload
 from executors.db_support.query_parsing import default_window_hours_for_intent as _default_window_hours_for_intent
@@ -66,20 +67,72 @@ class GranularityRuleTests(unittest.TestCase):
 
 
 class TimeRangeParsingTests(unittest.TestCase):
-    """Calendar-week and explicit 'from X to Y' range parsing for the data endpoints."""
+    """Calendar-week and explicit 'from X to Y' range parsing for the data endpoints.
+
+    Every case that names a period WITHOUT a year is calendar-relative, so it freezes the
+    clock. Left unfrozen, these tests assert the calendar of the day they were written:
+    ``test_second_week_of_month_offsets_by_seven_days`` demanded a 7-day span for a week
+    that, on August 10th 2026, still had four days to run — the resolver capped it at the
+    present, correctly, and the test failed for it. Cases carrying an explicit past year
+    are absolute and need no clock.
+    """
 
     def test_first_week_of_month_resolves_to_seven_day_window(self):
-        start, end, label = extract_time_window("get the pm2.5 from the first week of July")
+        with frozen_clock(2026, 8, 10):
+            start, end, label = extract_time_window("get the pm2.5 from the first week of July")
         self.assertEqual(start.month, 7)
         self.assertEqual(start.day, 1)
         self.assertEqual((end - start).days, 7)
         self.assertIn("first week of July", label)
 
     def test_second_week_of_month_offsets_by_seven_days(self):
-        start, end, _ = extract_time_window("voc in the second week of August")
+        # Asked after the week has finished, so the whole seven days are available.
+        with frozen_clock(2026, 9, 1):
+            start, end, label = extract_time_window("voc in the second week of August")
         self.assertEqual(start.month, 8)
         self.assertEqual(start.day, 8)
         self.assertEqual((end - start).days, 7)
+        self.assertNotIn("so far", label)
+
+    def test_a_named_period_still_running_is_cut_at_the_present_and_says_so(self):
+        """The case that was failing, asserted as behaviour rather than by accident.
+
+        Aug 8-15 asked on Aug 10 is two days of data, not seven. Reporting the span is the
+        easy half; the label is the half that matters, because it is what the answer LLM is
+        told the numbers cover — an uncapped "second week of August 2026" over two days is
+        the same fabrication as the May 7th snapshot: a window and its label decided apart.
+        """
+        with frozen_clock(2026, 8, 10, hour=16):
+            start, end, label = extract_time_window("voc in the second week of August")
+        self.assertEqual((start.month, start.day), (8, 8))
+        self.assertEqual((end.month, end.day, end.hour), (8, 10, 16))
+        self.assertIn("second week of August 2026", label)
+        self.assertIn("so far", label)
+
+    def test_a_month_still_running_is_cut_at_the_present_and_says_so(self):
+        with frozen_clock(2026, 8, 10, hour=16):
+            start, end, label = extract_time_window("pm2.5 in august")
+        self.assertEqual((start.month, start.day), (8, 1))
+        self.assertEqual((end.month, end.day, end.hour), (8, 10, 16))
+        self.assertIn("so far", label)
+
+    def test_a_finished_period_is_never_annotated(self):
+        with frozen_clock(2026, 8, 10):
+            for question in (
+                "co2 in the last week of January 2025",
+                "pm2.5 data from July 1 to July 7 2025",
+                "pm25 on august 9",
+            ):
+                _s, _e, label = extract_time_window(question)
+                self.assertNotIn("so far", label, question)
+
+    def test_periods_that_already_end_now_are_not_annotated(self):
+        # "today"/"this week"/"this month" build their end AS now, so there is no future
+        # to trim — the annotation would be noise on the most common questions there are.
+        with frozen_clock(2026, 8, 10, hour=16):
+            for question in ("co2 today", "how was it this week", "how was it this month"):
+                _s, _e, label = extract_time_window(question)
+                self.assertNotIn("so far", label, question)
 
     def test_last_week_of_month_ends_at_month_boundary(self):
         start, end, _ = extract_time_window("co2 in the last week of January 2025")
@@ -194,12 +247,16 @@ class DbDefaultWindowTests(FakeSensorApiMixin, unittest.TestCase):
         self.assertEqual(extract_time_window("how was it last week", default_hours=24)[2], "last week")
 
     def test_current_day_window_is_capped_to_now(self):
-        target_tz = timezone(timedelta(hours=4))
-        now = datetime.now(target_tz)
-        day_question = f"pm2.5 in smart lab on {now.strftime('%B')} {now.day}"
-        start, end, _ = extract_time_window(day_question, default_hours=24)
-        self.assertLessEqual(end, datetime.now(target_tz) + timedelta(seconds=1))
+        # Both the question and the expectation come from ONE frozen moment. Reading the
+        # real clock for the question and letting the resolver read it again worked only
+        # because the two agreed; it made the test unable to state which day it was about.
+        with frozen_clock(2026, 8, 10, hour=16) as now:
+            day_question = f"pm2.5 in smart lab on {now.strftime('%B')} {now.day}"
+            start, end, label = extract_time_window(day_question, default_hours=24)
+        self.assertEqual((start.month, start.day, start.hour), (8, 10, 0))
+        self.assertEqual(end, now)
         self.assertLess(end, start + timedelta(days=1))
+        self.assertIn("so far", label)
 
     def test_metric_parsing_uses_current_question_scope(self):
         question = "find anomalies in smart lab last week"

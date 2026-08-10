@@ -20,6 +20,26 @@ def target_tz() -> timezone:
     return display_timezone()
 
 
+def now() -> datetime:
+    """The current moment, in the display timezone — the single clock this app reads.
+
+    Every calendar-relative decision (which year "August" means, whether a requested week
+    has finished, how far back "the last 24 hours" reaches) is a function of *when the
+    question is asked*, and the window resolver used to answer that by calling
+    ``datetime.now()`` inline. That left no seam: the behaviour could not be pinned, so
+    the tests covering it asserted whatever the calendar happened to say on the day they
+    were written, and each one became a time bomb. ``test_second_week_of_month_offsets_by
+    _seven_days`` asserted a 7-day span for "the second week of August" and duly failed on
+    August 10th, when that week had four days left to run and the window was correctly
+    capped at the present.
+
+    Same argument as :func:`target_tz` one function down: one source, so parsing, bounds
+    and labels cannot disagree — and, here, so a test can freeze it. Patch this function
+    to travel in time; do not reintroduce a bare ``datetime.now()`` in a resolver.
+    """
+    return datetime.now(target_tz())
+
+
 def target_tz_label() -> str:
     """Human-readable name of the display timezone, e.g. ``GMT+4``."""
     offset = display_utc_offset_hours()

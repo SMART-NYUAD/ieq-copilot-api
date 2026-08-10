@@ -214,6 +214,31 @@ a window rather than a moment) pass through. Dropping rather than repairing is d
 *"I have no data for May 7"* is true, today's readings labelled May 7 is a fabrication, and
 it is the more confident-sounding of the two.
 
+**Every guard that trims a window annotates the label, and they all live in one place.**
+Two rules can shrink a resolved window: `_clamp_window_span` bounds the fan-out of hourly
+buckets, and `_cap_window_end_at_future` refuses to query past the present. Only the first
+annotated its label, and the second was scattered across six parsing branches. So a period
+still in progress came back described as complete: asked on August 10th, *"the second week
+of August"* resolved to Aug 8–15, was silently cut to Aug 8–10, and handed the answer LLM
+the label *"second week of August 2026"* for two days of data. That is the
+`_clamp_window_span` docstring's own warning — *"the answer claims a range it never read"* —
+reproduced by the guard that did not follow its rule, and the same shape as the May 7th
+snapshot above: a window and its label decided in different places. Both guards now run in
+`extract_time_window`, and an incomplete period is labelled `(so far)`. `_resolve_time_window`
+stays the raw parser; the guards are the layer above it.
+
+**`time_windows.now()` is the only clock, for the same reason `target_tz()` is the only
+offset.** Calendar-relative parsing is a function of *when the question is asked* — which
+year a bare "August" means, whether a named week has finished — and the resolver used to
+answer that with an inline `datetime.now()`. That left no seam, so every test covering
+calendar behaviour asserted whatever the calendar said the day it was written, and each one
+was a time bomb on a fuse of unknown length. `test_second_week_of_month_offsets_by_seven_days`
+demanded a 7-day span for a week that, on August 10th, still had four days to run; twelve
+more in `test_date_range_parsing.py` — a file whose docstring *claimed* clock independence —
+were due to fail every May 1st–7th. Tests freeze the clock with `tests/frozen_clock.py`; do
+not reintroduce a bare `datetime.now()` in a resolver. The whole suite has been run against
+a sweep of simulated dates, which is how the May cases were found rather than waiting for May.
+
 ### Metric planning
 
 *Which* metrics a question needs is decided once, in `executors/db_support/metric_planning.py`, and handed to the handlers as a `MetricPlan` (priority-ordered `metrics` + a `limit`; `plan.selected` is what to fetch). The router picks the family via `RoutePlan.metric_scope` ∈ `named` / `air_quality` / `ieq_index` / `comfort` / `diagnostic` / `full`; `classify_metric_scope` reproduces the choice from question text when the router LLM was unreachable — the same LLM-primary/keyword-fallback arrangement as `analysis_mode`.

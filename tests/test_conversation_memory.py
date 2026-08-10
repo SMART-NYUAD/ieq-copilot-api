@@ -7,7 +7,10 @@ TEST_DIR = os.path.dirname(__file__)
 SERVER_DIR = os.path.abspath(os.path.join(TEST_DIR, ".."))
 if SERVER_DIR not in sys.path:
     sys.path.insert(0, SERVER_DIR)
+if TEST_DIR not in sys.path:
+    sys.path.insert(0, TEST_DIR)
 
+from frozen_clock import frozen_clock
 from storage.conversation_memory import (
     apply_routing_memory,
     compute_question_signals,
@@ -187,8 +190,12 @@ class ConversationMemoryTests(unittest.TestCase):
         )
         carried = details.get("carried_time_phrase")
         self.assertEqual(carried, "from may 1st to may 8th")
-        # Round-trip: the carried phrase resolves back to the full 8-day window.
-        start, end, _ = extract_time_window(carried, default_hours=24)
+        # Round-trip: the carried phrase resolves back to the full 8-day window. Frozen
+        # clock because the phrase names no year: asked during May 1-8 the window is still
+        # running and is correctly cut at the present, which is a different assertion than
+        # the round-trip this test is making.
+        with frozen_clock(2026, 11, 20):
+            start, end, _ = extract_time_window(carried, default_hours=24)
         self.assertEqual((start.month, start.day), (5, 1))
         # End is exclusive and inclusive of May 8, i.e. midnight May 9.
         self.assertEqual((end.month, end.day), (5, 9))
