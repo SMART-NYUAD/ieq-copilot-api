@@ -83,6 +83,106 @@ def _is_historical_window_summary_query(question: str, window_label: str, window
     return window_hours >= 12.0
 
 
+# Slack beyond the window's end within which a reading still counts as "in" it: one
+# aggregation bucket plus a margin for clock skew between this process and the sensor API.
+_WINDOW_TOLERANCE_HOURS = 2.0
+
+
+def _rows_within_window(
+    rows: List[Dict[str, Any]], window_start: datetime, window_end: datetime
+) -> List[Dict[str, Any]]:
+    """Drop reading rows whose timestamp falls outside the window that was asked for.
+
+    Asked "how was the air quality on May 7?", the multi-metric branch called
+    ``fetch_multi_metric_point_row`` — which takes no window argument and always returns the
+    LATEST reading — and the response layer labelled the result "May 07, 2026". The answer
+    reported PM2.5 18.0 µg/m³ and VOC 0.06 ppm: that afternoon's live values, three months
+    after the day asked about, on a day that actually peaked at 14.1 µg/m³.
+
+    ``_handle_point_lookup`` no longer routes a period question to a live endpoint, so this
+    is the backstop rather than the fix — and it is the reason a repeat cannot reach an
+    answer. No matter which handler produced a row or which endpoint it came from, a reading
+    is only allowed to be presented under a window it actually falls in. Rows carrying no
+    timestamp (aggregate rows, which describe the window rather than a moment in it) pass
+    through — there is nothing to contradict.
+
+    Dropping rather than repairing is deliberate. "I have no data for May 7" is a true
+    answer; today's readings labelled May 7 is a fabricated one, and it is the more
+    confident-sounding of the two.
+    """
+    kept: List[Dict[str, Any]] = []
+    low = window_start - timedelta(hours=_WINDOW_TOLERANCE_HOURS)
+    high = window_end + timedelta(hours=_WINDOW_TOLERANCE_HOURS)
+    for row in rows or []:
+        stamp = _row_timestamp(row)
+        if stamp is not None and not (low <= stamp <= high):
+            _log.warning(
+                "Dropping reading dated %s: outside the requested window %s..%s. A live "
+                "snapshot was about to be presented as a historical one.",
+                stamp.isoformat(), window_start.isoformat(), window_end.isoformat(),
+            )
+            continue
+        kept.append(row)
+    return kept
+
+
+def _row_timestamp(row: Dict[str, Any]) -> Optional[datetime]:
+    """The moment a reading row describes, or None when it describes a window."""
+    if not isinstance(row, dict):
+        return None
+    raw = row.get("bucket") or row.get("timestamp")
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo else raw.replace(tzinfo=db_time_windows.target_tz())
+    try:
+        parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=db_time_windows.target_tz())
+
+
+def _multi_metric_history(
+    resolved_lab_name: Optional[str],
+    metric_names: List[str],
+    window_start: datetime,
+    window_end: datetime,
+) -> List[Dict[str, Any]]:
+    """Per-bucket readings for every metric in a multi-metric window summary.
+
+    A multi-metric aggregate is a set of scalars: PM2.5 averaged 9.19 with a max of 14.10,
+    and nothing about *when*. The single-metric path has always fetched the series alongside
+    its aggregate, so "how was the PM2.5 on May 7?" could say the peak came at 10 PM while
+    "how was the air quality on May 7?" could not — for any metric but the first, which was
+    the only one ``_attach_time_series_context`` had a series for.
+
+    That gap is where a plausible shape gets invented. Asked about VOC over a day, an answer
+    described it "rising gradually through occupied hours, peaking in the afternoon" when
+    9 AM–5 PM was in fact the day's cleanest stretch and the peak was at 8 PM, after the lab
+    emptied — the opposite reading of the same day. The aggregate could not contradict it
+    because an aggregate has no shape in it.
+
+    The merged series is reduced to per-metric extrema and direction in
+    ``_attach_time_series_context`` rather than shipped raw: the model needs when-and-which-way
+    for each metric, not 24 buckets times five metrics, and a summary it cannot mis-add is
+    worth more than points it can.
+    """
+    if not resolved_lab_name or not metric_names:
+        return []
+    try:
+        return api_client.fetch_merged_timeseries(
+            resolved_lab_name,
+            metric_names,
+            window_start,
+            window_end,
+            db_time_windows.granularity_hours_for_window(window_start, window_end),
+        )
+    except Exception:
+        # History is enrichment; losing it must not cost the answer its aggregate.
+        _log.warning("multi-metric history fetch failed for %s", metric_names, exc_info=True)
+        return []
+
+
 def _handle_diagnostic(
     *,
     question: str,
@@ -411,6 +511,9 @@ def _handle_aggregation_multi(
     return {
         "operation_type": "aggregation_multi_metric",
         "rows": rows,
+        "time_series_rows": _multi_metric_history(
+            resolved_lab_name, metric_names, window_start, window_end
+        ),
         "fallback_answer": db_helpers.build_multi_metric_aggregation_answer(
             metric_aliases=metric_names,
             row=rows[0] if rows else {},
@@ -444,7 +547,28 @@ def _handle_point_lookup(
         window_end=window_end,
     )
 
-    if historical_summary_query and intent == IntentType.POINT_LOOKUP_DB:
+    # WHETHER A QUESTION IS ABOUT A MOMENT OR A PERIOD IS NOT AN INTENT.
+    #
+    # This used to read `historical_summary_query and intent == POINT_LOOKUP_DB`.
+    # `point_lookup_db` and `current_status_db` describe the same thing to the router — it
+    # picks between them roughly at random for "how was X on May 7?" — so an arbitrary label
+    # was deciding whether the answer came from a window or from a live endpoint. That is
+    # what returned an August snapshot under a May label.
+    #
+    # The intent taxonomy answers WHAT is being asked: one metric or many, a value or a
+    # comparison or a root cause. It was also being read for WHEN, which it does not encode:
+    # neither name mentions time, so the router cannot express "many metrics, closed period"
+    # except by picking one of two synonyms and hoping the reader infers the rest. No amount
+    # of prompt tuning fixes an under-specified vocabulary — and per the definite-article
+    # lesson, pushing the model to choose more consistently between synonyms is the move
+    # that has never worked in this codebase.
+    #
+    # So the time dimension is read from the resolved window instead, which is a fact:
+    # `_is_historical_window_summary_query` already decides moment-vs-period from the named
+    # period and the window's span, and it is now the whole condition. Both status intents
+    # now produce the same answer for the same question, and adding a third status-like
+    # intent cannot reintroduce the divergence.
+    if historical_summary_query:
         if len(plan.metrics) >= 2:
             metric_names = plan.selected
             if not metric_names:
@@ -463,6 +587,9 @@ def _handle_point_lookup(
             return {
                 "operation_type": "aggregation_multi_metric",
                 "rows": rows,
+                "time_series_rows": _multi_metric_history(
+                    resolved_lab_name, metric_names, window_start, window_end
+                ),
                 "fallback_answer": db_helpers.build_multi_metric_aggregation_answer(
                     metric_aliases=metric_names,
                     row=rows[0] if rows else {},
@@ -510,7 +637,6 @@ def _handle_point_lookup(
             }
 
         active_window_label = window_label
-        window_note = ""
         if resolved_lab_name:
             row = api_client.fetch_multi_metric_point_row(resolved_lab_name, metric_names)
         else:
@@ -525,8 +651,6 @@ def _handle_point_lookup(
             row=rows[0] if rows else {},
             window_label=active_window_label,
         )
-        if window_note:
-            fallback_answer = f"{fallback_answer}{window_note}"
         return {
             "operation_type": "point_lookup_multi_metric",
             "rows": rows,
@@ -540,7 +664,6 @@ def _handle_point_lookup(
 
     # Single-metric point lookup
     active_window_label = window_label
-    window_note = ""
     rows: List[Dict[str, Any]] = []
     trend_rows: List[Dict[str, Any]] = []
     api_trend_pct: Optional[float] = None
@@ -570,8 +693,6 @@ def _handle_point_lookup(
         rows = [trend_rows[-1]] if trend_rows else []
 
     fallback_answer = db_helpers.build_point_lookup_answer(metric_alias, rows[0] if rows else {}, active_window_label)
-    if window_note:
-        fallback_answer = f"{fallback_answer}{window_note}"
     return {
         "operation_type": "point_lookup",
         "rows": rows,
@@ -1211,4 +1332,19 @@ def execute_intent_query(
     result.setdefault("window_label", window_label)
     result.setdefault("compared_spaces", list(compared_spaces))
     result.setdefault("correlation_data", None)
+
+    # Last gate before the rows become evidence: a reading may not be presented under a
+    # window it does not fall in. Every handler converges here, so this holds for endpoints
+    # and code paths that do not exist yet — which is the point. The specific bug was one
+    # branch calling a "latest reading" endpoint for a historical question, but the class of
+    # bug is any path where the window and the data come from different decisions.
+    effective_start = result.get("window_start") or window_start
+    effective_end = result.get("window_end") or window_end
+    checked = _rows_within_window(list(result.get("rows") or []), effective_start, effective_end)
+    if len(checked) != len(result.get("rows") or []):
+        result["rows"] = checked
+        if not checked:
+            result["fallback_answer"] = (
+                f"I don't have {metric_alias} readings for {result.get('window_label') or window_label}."
+            )
     return result
