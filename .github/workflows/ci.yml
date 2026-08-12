@@ -1,0 +1,114 @@
+name: CI
+
+# Two jobs, one file, so the deploy can declare `needs: tests` — a dependency that only
+# exists within a single workflow. Splitting them would mean coordinating through
+# `workflow_run`, which fires on completion regardless of outcome and has to re-check the
+# conclusion by hand. Keeping them together is what makes "main only deploys if it is
+# green" a structural property rather than a convention.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time, and never cancel one midway: a half-applied `git reset` +
+# `docker compose up` leaves the server in a state neither commit describes. Pull-request
+# runs are cheap and idempotent, so those do cancel when superseded.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # 3.11 matches the Dockerfile. Running the suite on a version the image never uses
+      # would let a version-specific break reach the server with CI green.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      # The suite is hermetic by design and the runner has working DNS, so a test that
+      # started reaching the sensor API would pass here and only fail once the network it
+      # depends on is unavailable. This asserts the property directly.
+      - name: Tests stay hermetic
+        run: python scripts/check_tests_hermetic.py
+
+  deploy:
+    name: deploy
+    # `needs` blocks the deploy on a red suite; the `if` restricts it to a real push to
+    # main. Both matter: this job runs on a self-hosted runner inside the SMART network,
+    # and the repository is public. A pull request from a fork must never select this
+    # runner, so the event type is checked rather than only the ref.
+    needs: tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # `ieq-copilot` is the discriminating label. This box also hosts a second, unrelated
+    # runner registered to SMART-NYUAD/deploy, and a bare `self-hosted` would be
+    # ambiguous the moment either runner is shared more widely.
+    runs-on: [self-hosted, Linux, X64, ieq-copilot]
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: http://localhost:8001/health
+    steps:
+      # Deliberately no `actions/checkout`. The runner's own workspace is a throwaway
+      # clone; the deployment is the long-lived working copy at DEPLOY_DIR, which holds
+      # the untracked state the service needs to run at all — `.env`, `models/`, `data/`.
+      # Deploying from a fresh checkout would mean either copying those in or losing them.
+      - name: Sync deployment tree to ${{ github.sha }}
+        env:
+          DEPLOY_DIR: /home/smart/RAG_API_SERVER
+        run: |
+          set -euo pipefail
+          cd "$DEPLOY_DIR"
+
+          # Captured before the reset, so the health check in scripts/deploy.sh has
+          # somewhere to roll back to. This is the commit currently serving traffic —
+          # which is not necessarily main's previous commit, if an earlier deploy failed.
+          echo "ROLLBACK_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+          # Uncommitted changes here are hand-edits made directly on the server. The reset
+          # below discards them, so print them first: the Actions log is then the only
+          # record that they existed, and a diff is recoverable from it.
+          if ! git diff --quiet HEAD --; then
+            echo "::warning::Deployment tree had uncommitted changes; they are being discarded. Diff follows."
+            git --no-pager diff HEAD -- | head -500
+          fi
+
+          git fetch --prune origin main
+          git checkout main
+          # Reset to the exact commit that passed the tests above, not to origin/main.
+          # Those differ whenever a second merge lands while this job is queued, and
+          # deploying a commit whose tests never ran is the failure this avoids.
+          git reset --hard "${{ github.sha }}"
+          git --no-pager log -1 --format='deploying %h %s'
+
+      - name: Rebuild and health-check
+        env:
+          DEPLOY_DIR: /home/smart/RAG_API_SERVER
+          HEALTH_URL: http://localhost:8001/health
+          HEALTH_TIMEOUT: "180"
+        run: |
+          set -euo pipefail
+          cd "$DEPLOY_DIR"
+          bash scripts/deploy.sh
