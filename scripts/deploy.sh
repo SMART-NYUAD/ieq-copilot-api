@@ -42,12 +42,17 @@ bring_up() {
 }
 
 wait_for_health() {
+  # `started` rather than a bare $SECONDS in the message: $SECONDS counts from the start of
+  # the *script*, which includes the image build, so a nine-second wait was being reported
+  # as "healthy after 227s" — a number larger than HEALTH_TIMEOUT itself, and the one line
+  # someone reads first when a deploy is being investigated.
+  local started=$SECONDS
   local deadline=$((SECONDS + HEALTH_TIMEOUT))
   local code=""
   while ((SECONDS < deadline)); do
     code="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 5 "$HEALTH_URL" 2>/dev/null || true)"
     if [[ "$code" =~ ^2 ]]; then
-      log "healthy: ${HEALTH_URL} returned ${code} after $((SECONDS))s"
+      log "healthy: ${HEALTH_URL} returned ${code} after $((SECONDS - started))s"
       return 0
     fi
     sleep 3
