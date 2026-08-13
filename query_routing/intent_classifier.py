@@ -16,4 +16,5 @@ class IntentType(str, Enum):
     DOWNLOAD_DATA = "download_data"
     IFC_MODEL_QA = "ifc_model_qa"
     SENSOR_INSPECTION = "sensor_inspection"
+    SPATIAL_QUERY = "spatial_query"
     UNKNOWN_FALLBACK = "unknown_fallback"

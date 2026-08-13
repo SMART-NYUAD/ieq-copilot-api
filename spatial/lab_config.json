@@ -1,0 +1,95 @@
+{
+	"version": 1,
+	"space": {
+		"slug": "smart_lab",
+		"name": "Smart Lab",
+		"location": "Basement · B2-CE-029.F"
+	},
+	"metadata": {
+		"generated_at": "2026-06-23T11:19:00+04:00",
+		"source": "placement editor (Shift+E), rebased to room space (delta -10.595, 7.200, 11.721)",
+		"model_asset": "/models/atmo.glb",
+		"coordinate_space": "room space (aligned to model_roomspace.ifc): footprint centroid at origin, floor at model y=0",
+		"units": "meters",
+		"conventions": {
+			"position": "[x, y, z] world coordinates",
+			"rotation_y_deg": "yaw about the Y axis, degrees",
+			"transform.scale": "per-axis multiplier of the model bounding box: [width(x), height(y), depth(z)]; a single number means uniform"
+		}
+	},
+	"heatmap": {
+		"enabled": true,
+		"category": "pm_2_5",
+		"transform": {
+			"translation": { "x": -0.3, "y": -0.2, "z": 0.5 },
+			"rotation": { "x": 0, "y": 0, "z": 0 },
+			"scale": { "x": 0.8, "y": 0.85, "z": 0.7 }
+		}
+	},
+	"model_box": {
+		"center": { "x": 0.0, "y": 1.35, "z": 0.0 },
+		"size": { "x": 10.105, "y": 3.3, "z": 14.74 }
+	},
+	"zones": [
+		{
+			"id": "zone-a",
+			"name": "Work Zone",
+			"color": "#3b82f6",
+			"center": { "x": -1.695, "y": 0.08, "z": 2.521 },
+			"size": { "x": 5, "y": 0.15, "z": 5.5 },
+			"rotation_y_deg": 0
+		},
+		{
+			"id": "zone-b",
+			"name": "Meeting Zone",
+			"color": "#22c55e",
+			"center": { "x": -1.695, "y": 0.08, "z": -2.279 },
+			"size": { "x": 5, "y": 0.15, "z": 4 },
+			"rotation_y_deg": 0
+		}
+	],
+	"sensors": [
+		{
+			"device_id": 25,
+			"device_name": "all_sensor_69",
+			"device_alias": "SMART ESP32 Sensor 09",
+			"position": [3.566, 1.724, 2.099],
+			"rotation_y_deg": -90
+		},
+		{
+			"device_id": 23,
+			"device_name": "all_sensor_67",
+			"device_alias": "SMART ESP32 Sensor 08",
+			"position": [-4.024, 1.46, -1.133],
+			"rotation_y_deg": 90
+		},
+		{
+			"device_id": 29,
+			"device_name": "all_sensor_73",
+			"device_alias": "Atmocube Sensor 02",
+			"position": [0.252, 1.35, 5.526],
+			"rotation_y_deg": 180
+		},
+		{
+			"device_id": 2,
+			"device_name": "all_sensor_02",
+			"device_alias": "SMART ESP32 Sensor 02",
+			"position": [3.584, 1.714, 3.529],
+			"rotation_y_deg": -90
+		},
+		{
+			"device_id": 27,
+			"device_name": "all_sensor_71",
+			"device_alias": "SMART ESP32 Sensor 11",
+			"position": [3.533, 1.726, 0.597],
+			"rotation_y_deg": -90
+		},
+		{
+			"device_id": 24,
+			"device_name": "all_sensor_68",
+			"device_alias": "SMART ESP32 Sensor 06",
+			"position": [3.566, 1.719, 2.682],
+			"rotation_y_deg": -90
+		}
+	]
+}

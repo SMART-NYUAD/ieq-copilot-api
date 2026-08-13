@@ -92,7 +92,7 @@ _SYSTEM_PROMPT = (
     'trend, a comparison, a cause) is routed on its own merits.\n'
     '  "intent": one of [definition_explanation, current_status_db, point_lookup_db, forecast_db, '
     'aggregation_db, comparison_db, anomaly_analysis_db, viewer_control, heatmap_control, '
-    'download_data, ifc_model_qa, sensor_inspection, unknown_fallback]\n'
+    'download_data, ifc_model_qa, sensor_inspection, spatial_query, unknown_fallback]\n'
     '  "lab": the lab/space name if mentioned, else null\n'
     '  "second_lab": always null\n'
     '  "metrics": ONLY the metrics from [co2, pm25, voc, humidity, temperature, light, sound, ieq] '
@@ -333,6 +333,32 @@ _SYSTEM_PROMPT = (
     "'find a dead sensor', 'which sensor hasn\\'t reported today?', 'list sensors with stale data', "
     "'is sensor 8 working?', 'when did sensor 67 last report?', 'show me broken sensors'.\n"
     '\n'
+    '- spatial_query: The question asks WHERE IN THE ROOM a condition holds, or asks about a '
+    'PLACE inside the space rather than the space as a whole. It is answered from an '
+    'interpolated field over positioned sensors, not from a per-space aggregate. The decisive '
+    'test is what the answer names: a PLACE (a corner, a side, a zone, a spot) is spatial_query; '
+    'a DEVICE is sensor_inspection; a single number for the room is a DB intent. '
+    "Distinguish carefully — 'which SENSOR is hottest?' names a device (sensor_inspection), "
+    "'WHERE is it hottest?' names a place (spatial_query), and 'what is the temperature?' wants "
+    'the room value (current_status_db). A question naming a part of the room (north/south/east/'
+    'west side or half, a corner, the centre, a NAMED ZONE such as "the work zone" or "the '
+    'meeting zone", or a position relative to an object — near/by/next to the door, window, '
+    'desk, workbench, shelving, printer, whiteboard) together with an '
+    "environmental metric is spatial_query even without the word 'where'. A PLACE PHRASE "
+    'OUTRANKS THE SHAPE OF THE REST OF THE QUESTION: when the question names a part of the '
+    'room, it is spatial_query however much the remainder reads like an ordinary status '
+    "question. 'How is the air quality?' is current_status_db; 'how is the air quality IN THE "
+    "NORTH HALF?' is spatial_query — the place is the point of asking, and a per-space average "
+    "cannot answer it. Examples: 'where is it "
+    "hottest?', 'where is the air worst?', 'which part of the room is stuffiest?', 'is it warmer "
+    "near the window?', 'how is the air quality in the north half?', 'is my desk worse than the "
+    "other side of the room?', 'where should I sit for the best air?', 'which corner is coldest?', "
+    "'show me the temperature distribution across the room', 'is the humidity even across the "
+    "lab?', 'map the PM2.5 in here', 'where is the CO2 highest?', 'is one side of the room "
+    "colder than the other?', 'how is the air quality in the work zone?', 'what is the "
+    "temperature in the meeting zone?', 'is the work zone stuffier than the meeting zone?', "
+    "'how is the air near the workbench?', 'is it dusty by the shelving?'.\n"
+    '\n'
     '- unknown_fallback: The question is outside supported topics or makes no coherent request. '
     "Examples: 'who won the football match?', 'write me a poem about dragons', 'asdf qwer banana?', "
     "'what is the stock price of Apple?', 'tell me a joke', 'what is the weather in Paris?'.\n"
@@ -529,11 +555,25 @@ _FALLBACK_SENSOR_SIGNAL_RE = re.compile(
 )
 
 
+# A spatial question names a PLACE inside the room. Kept narrow on purpose: only wording
+# that cannot mean anything else. "where" alone is not enough ("where does the data come
+# from?"), so it must pair with a place noun or an explicit region.
+_FALLBACK_SPATIAL_RE = re.compile(
+    r"\b(?:where\s+(?:is|are|in|should|s)\b|which\s+(?:part|area|zone|side|corner|half)\b)|"
+    r"\b(?:north|south|east|west)\s+(?:half|side|end|corner)\b|"
+    r"\b(?:corner|hotspot|hot\s?spot|cold\s?spot)\b"
+)
+
+
 def _fallback_plan(question: str, lab_name: Optional[str]) -> RoutePlan:
     """Emergency fallback when the LLM router is unreachable. Keeps only unambiguous structural keywords;
     defaults to current_status_db to avoid hallucination via the knowledge executor."""
     q = question.lower()
-    if _FALLBACK_SENSOR_RE.search(q) and _FALLBACK_SENSOR_SIGNAL_RE.search(q):
+    # Ordered before sensor_inspection: "where is the highest temperature" carries a
+    # superlative but names a place, and the place is what the answer has to be about.
+    if _FALLBACK_SPATIAL_RE.search(q) and not _FALLBACK_SENSOR_RE.search(q):
+        intent = IntentType.SPATIAL_QUERY
+    elif _FALLBACK_SENSOR_RE.search(q) and _FALLBACK_SENSOR_SIGNAL_RE.search(q):
         intent = IntentType.SENSOR_INSPECTION
     elif _FALLBACK_COMPARISON_RE.search(q):
         intent = IntentType.COMPARISON_DB

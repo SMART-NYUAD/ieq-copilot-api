@@ -46,6 +46,61 @@ async def sensors_latest(space: str):
     return await run_in_threadpool(get_sensor_latest, space)
 
 
+@router.get("/spatial/field/{space}/{metric}", dependencies=[Depends(require_api_key)])
+async def spatial_field(space: str, metric: str):
+    """The interpolated sensor field for one metric — the viewer's heatmap overlay.
+
+    Serves the same computed analysis the ``spatial_query`` branch narrates, so the map the
+    user sees and the sentence they read cannot disagree. The frontend needs this as a
+    standalone GET because the overlay is also togglable without asking a question.
+
+    Cells outside sensor coverage carry ``null`` rather than an interpolated number, and
+    ``registration_status`` states whether the positions are surveyed or placeholders — a
+    map drawn from seeded coordinates must be badged as one.
+    """
+    from core_settings import slugify_space
+    from executors.db_support import api_client
+    from executors.spatial_executor import analyse, build_render_payload
+    from spatial.registration import get_registration
+
+    def _load():
+        slug = slugify_space(space)
+        devices = api_client.fetch_heatmap_metrics(slug)
+        registration = get_registration(devices)
+        if not devices or registration is None:
+            return {"available": False, "error": "no positioned sensor readings for this space"}
+        analysis = analyse("", devices, registration, metric_type=metric)
+        return {"space": slug, **build_render_payload(analysis)}
+
+    return await run_in_threadpool(_load)
+
+
+@router.get("/spatial/regions", dependencies=[Depends(require_api_key)])
+async def spatial_regions():
+    """The referring regions that currently resolve, and the frame they live in.
+
+    A client asking "how is the air near the window?" gets an abstention; this is how it
+    can know in advance what it *can* ask about.
+    """
+    from spatial.regions import NORTH_AXIS, NORTH_AXIS_ASSUMED, available_regions
+    from spatial.registration import get_registration
+
+    def _load():
+        reg = get_registration()
+        if reg is None:
+            return {"available": False, "error": "no registration"}
+        return {
+            "available": True,
+            "registration_status": reg.status,
+            "frame": reg.frame.to_dict(),
+            "north_axis": NORTH_AXIS,
+            "north_axis_assumed": NORTH_AXIS_ASSUMED,
+            "regions": available_regions(reg.frame),
+        }
+
+    return await run_in_threadpool(_load)
+
+
 @router.get("/ifc/summary", dependencies=[Depends(require_api_key)])
 async def ifc_summary():
     """Debug: parsed structured summary of the IFC building model."""

@@ -1,0 +1,396 @@
+{
+  "version": 1,
+  "meta": {
+    "splat": "splat_model (4).sog",
+    "gaussian_count": 3727503,
+    "vlm_model": "qwen3-vl:8b",
+    "views_used": 12,
+    "frame": "room space (x right, y up, z depth); see spatial/lab_config.json",
+    "review_note": "Model-generated. Correct or delete wrong labels by hand; entries flagged single_view were seen by only one camera and are the least corroborated."
+  },
+  "landmarks": [
+    {
+      "key": "workbench_2",
+      "label": "workbench",
+      "position_m": [
+        1.104,
+        0.572,
+        3.652
+      ],
+      "radius_m": 1.4,
+      "views": [
+        "orbit_01_029deg",
+        "orbit_02_059deg",
+        "orbit_03_090deg",
+        "orbit_04_119deg"
+      ],
+      "detections": 4,
+      "vlm_confidence": 0.8,
+      "spread_m": 0.904,
+      "label_agreement": 0.444,
+      "alternatives": [
+        "chair",
+        "shelving_unit",
+        "storage_bin"
+      ],
+      "single_view": false,
+      "corroborated": false
+    },
+    {
+      "key": "column",
+      "label": "column",
+      "position_m": [
+        -0.744,
+        0.773,
+        3.835
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_02_059deg",
+        "orbit_03_090deg",
+        "orbit_04_119deg"
+      ],
+      "detections": 3,
+      "vlm_confidence": 0.9,
+      "spread_m": 0.073,
+      "label_agreement": 0.491,
+      "alternatives": [
+        "cabinet",
+        "trolley",
+        "whiteboard"
+      ],
+      "single_view": false,
+      "corroborated": false
+    },
+    {
+      "key": "door_3",
+      "label": "door",
+      "position_m": [
+        2.056,
+        1.17,
+        -5.476
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_09_270deg",
+        "orbit_10_300deg",
+        "orbit_11_330deg"
+      ],
+      "detections": 3,
+      "vlm_confidence": 0.8,
+      "spread_m": 0.317,
+      "label_agreement": 0.522,
+      "alternatives": [
+        "column",
+        "cabinet"
+      ],
+      "single_view": false,
+      "corroborated": false
+    },
+    {
+      "key": "door_2",
+      "label": "door",
+      "position_m": [
+        1.114,
+        1.239,
+        -5.48
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_08_239deg",
+        "orbit_10_300deg",
+        "orbit_11_330deg"
+      ],
+      "detections": 3,
+      "vlm_confidence": 0.7,
+      "spread_m": 0.198,
+      "label_agreement": 0.396,
+      "alternatives": [
+        "column",
+        "workbench",
+        "chair"
+      ],
+      "single_view": false,
+      "corroborated": false
+    },
+    {
+      "key": "shelving_unit_3",
+      "label": "shelving unit",
+      "position_m": [
+        3.153,
+        1.492,
+        1.661
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_00_000deg",
+        "orbit_01_029deg",
+        "orbit_02_059deg"
+      ],
+      "detections": 3,
+      "vlm_confidence": 0.7,
+      "spread_m": 0.45,
+      "label_agreement": 0.636,
+      "alternatives": [
+        "workbench",
+        "storage_bin"
+      ],
+      "single_view": false,
+      "corroborated": true
+    },
+    {
+      "key": "workbench_3",
+      "label": "workbench",
+      "position_m": [
+        2.792,
+        0.72,
+        -1.675
+      ],
+      "radius_m": 1.16,
+      "views": [
+        "orbit_00_000deg",
+        "orbit_11_330deg"
+      ],
+      "detections": 3,
+      "vlm_confidence": 0.767,
+      "spread_m": 0.665,
+      "label_agreement": 0.333,
+      "alternatives": [
+        "shelving_unit",
+        "column",
+        "trolley"
+      ],
+      "single_view": false,
+      "corroborated": false
+    },
+    {
+      "key": "shelving_unit",
+      "label": "shelving unit",
+      "position_m": [
+        -4.102,
+        1.566,
+        -3.531
+      ],
+      "radius_m": 1.12,
+      "views": [
+        "orbit_06_180deg",
+        "orbit_07_210deg"
+      ],
+      "detections": 2,
+      "vlm_confidence": 0.75,
+      "spread_m": 0.623,
+      "label_agreement": 0.484,
+      "alternatives": [
+        "column",
+        "cabinet"
+      ],
+      "single_view": false,
+      "corroborated": false
+    },
+    {
+      "key": "door_4",
+      "label": "door",
+      "position_m": [
+        3.634,
+        1.181,
+        3.059
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_01_029deg",
+        "orbit_02_059deg"
+      ],
+      "detections": 2,
+      "vlm_confidence": 0.75,
+      "spread_m": 0.109,
+      "label_agreement": 1.0,
+      "alternatives": [],
+      "single_view": false,
+      "corroborated": true
+    },
+    {
+      "key": "workbench",
+      "label": "workbench",
+      "position_m": [
+        -2.015,
+        0.982,
+        -1.498
+      ],
+      "radius_m": 1.22,
+      "views": [
+        "orbit_06_180deg",
+        "orbit_07_210deg"
+      ],
+      "detections": 3,
+      "vlm_confidence": 0.7,
+      "spread_m": 0.723,
+      "label_agreement": 0.778,
+      "alternatives": [
+        "chair"
+      ],
+      "single_view": false,
+      "corroborated": true
+    },
+    {
+      "key": "shelving_unit_4",
+      "label": "shelving unit",
+      "position_m": [
+        3.415,
+        1.362,
+        -2.98
+      ],
+      "radius_m": 1.48,
+      "views": [
+        "orbit_10_300deg",
+        "orbit_11_330deg"
+      ],
+      "detections": 4,
+      "vlm_confidence": 0.675,
+      "spread_m": 0.983,
+      "label_agreement": 0.458,
+      "alternatives": [
+        "workbench",
+        "storage_bin",
+        "cabinet"
+      ],
+      "single_view": false,
+      "corroborated": false
+    },
+    {
+      "key": "door",
+      "label": "door",
+      "position_m": [
+        -3.433,
+        0.91,
+        2.23
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_04_119deg",
+        "orbit_05_150deg"
+      ],
+      "detections": 2,
+      "vlm_confidence": 0.65,
+      "spread_m": 0.148,
+      "label_agreement": 0.31,
+      "alternatives": [
+        "column",
+        "whiteboard",
+        "shelving_unit"
+      ],
+      "single_view": false,
+      "corroborated": false
+    },
+    {
+      "key": "whiteboard",
+      "label": "whiteboard",
+      "position_m": [
+        -1.093,
+        1.832,
+        -5.448
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_08_239deg",
+        "orbit_10_300deg"
+      ],
+      "detections": 2,
+      "vlm_confidence": 0.65,
+      "spread_m": 0.12,
+      "label_agreement": 0.394,
+      "alternatives": [
+        "workbench",
+        "chair",
+        "shelving_unit"
+      ],
+      "single_view": false,
+      "corroborated": false
+    },
+    {
+      "key": "column_2",
+      "label": "column",
+      "position_m": [
+        -4.142,
+        1.305,
+        -1.159
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_06_180deg"
+      ],
+      "detections": 1,
+      "vlm_confidence": 0.9,
+      "spread_m": 0.0,
+      "label_agreement": 1.0,
+      "alternatives": [],
+      "single_view": true,
+      "corroborated": false
+    },
+    {
+      "key": "whiteboard_2",
+      "label": "whiteboard",
+      "position_m": [
+        -4.138,
+        1.597,
+        -0.091
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_06_180deg"
+      ],
+      "detections": 1,
+      "vlm_confidence": 0.8,
+      "spread_m": 0.0,
+      "label_agreement": 0.533,
+      "alternatives": [
+        "door"
+      ],
+      "single_view": true,
+      "corroborated": false
+    },
+    {
+      "key": "workbench_4",
+      "label": "workbench",
+      "position_m": [
+        -1.671,
+        0.772,
+        1.137
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_05_150deg"
+      ],
+      "detections": 1,
+      "vlm_confidence": 0.8,
+      "spread_m": 0.0,
+      "label_agreement": 1.0,
+      "alternatives": [],
+      "single_view": true,
+      "corroborated": false
+    },
+    {
+      "key": "shelving_unit_2",
+      "label": "shelving unit",
+      "position_m": [
+        -0.692,
+        1.163,
+        -2.432
+      ],
+      "radius_m": 1.0,
+      "views": [
+        "orbit_08_239deg"
+      ],
+      "detections": 1,
+      "vlm_confidence": 0.7,
+      "spread_m": 0.0,
+      "label_agreement": 0.259,
+      "alternatives": [
+        "cabinet",
+        "trolley",
+        "workbench"
+      ],
+      "single_view": true,
+      "corroborated": false
+    }
+  ]
+}

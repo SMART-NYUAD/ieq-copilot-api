@@ -63,3 +63,11 @@ Thumbs.db
 data/
 # Locally materialised embedding weights (see scripts/download_embedding_model.py)
 models/
+
+# Gaussian-splat captures and their derived caches. The .sog is a ~45 MB binary asset that
+# belongs in asset storage, not in git history; spatial/lab_config.json and
+# spatial/landmarks.json are the small tracked files that describe it.
+*.sog
+*.sog.summary.json
+# Seeded fallback registration, regenerated on demand when no lab_config.json exists.
+spatial/sensor_registration.json

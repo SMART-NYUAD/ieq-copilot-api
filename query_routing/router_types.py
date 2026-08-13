@@ -17,6 +17,7 @@ class RouteExecutor(str, Enum):
     DOWNLOAD_DATA = "download_data"
     IFC_QA = "ifc_qa"
     SENSOR_INSPECTION = "sensor_inspection"
+    SPATIAL_QUERY = "spatial_query"
 
 
 @dataclass(frozen=True)

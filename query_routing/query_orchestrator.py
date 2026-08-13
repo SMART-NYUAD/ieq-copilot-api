@@ -36,6 +36,11 @@ from executors.sensor_inspection_executor import (
     answer_sensor_question_with_metadata,
     stream_sensor_tokens,
 )
+from executors.spatial_executor import (
+    answer_spatial_question_with_metadata,
+    prepare_spatial_query,
+    stream_spatial_tokens,
+)
 from query_routing.intent_classifier import IntentType
 from query_routing.llm_router_planner import plan_route, plan_route_async
 from prompting.roles import ROLE_DEFAULT
@@ -159,6 +164,8 @@ def _choose_executor(route: RoutePlan) -> RouteExecutor:
         return RouteExecutor.IFC_QA
     if route.intent == IntentType.SENSOR_INSPECTION:
         return RouteExecutor.SENSOR_INSPECTION
+    if route.intent == IntentType.SPATIAL_QUERY:
+        return RouteExecutor.SPATIAL_QUERY
     if route.intent in _KNOWLEDGE_INTENTS:
         return RouteExecutor.KNOWLEDGE_QA
     return RouteExecutor.DB_QUERY
@@ -407,6 +414,62 @@ def _sensor_branch(
     )
 
 
+def _spatial_branch(
+    route: RoutePlan, question: str, lab_name: Optional[str], role: str = ROLE_DEFAULT
+) -> Branch:
+    """Where-in-the-room questions, answered from an interpolated sensor field.
+
+    ``prepare`` carries the fetch + field computation so the stream renderer can offload it
+    (it makes a blocking HTTP call and may parse the IFC model to build the frame) and both
+    renderers narrate the same analysis. The render payload — heatmap grid, focus point,
+    outlined regions — rides on ``data`` exactly as the DB branch's chart payload does, so
+    the frontend gets the splat overlay through the existing contract rather than a new one.
+    """
+
+    def _run(prepared: Any) -> Dict[str, Any]:
+        result = answer_spatial_question_with_metadata(
+            user_question=question, space=lab_name, role=role, prepared=prepared
+        )
+        # This branch grades readings against guideline records, so it cites them like the
+        # DB path — a `[2]` in the answer that binds to an empty citation list is a
+        # citation marker pointing at nothing.
+        return _core_result(
+            result.get("answer") or "",
+            data=result.get("data"),
+            citation_sources=list(result.get("citation_sources") or []),
+            footnotes=list(result.get("footnotes") or []),
+            llm_used=bool(result.get("llm_used", False)),
+            meta={"model_source": list(result.get("indexed_sources") or [])},
+        )
+
+    def _meta_update(prepared: Any) -> Dict[str, Any]:
+        analysis = (prepared or {}).get("analysis") or {}
+        return {
+            "spatial_metric": analysis.get("metric"),
+            "spatial_query_type": analysis.get("query_type"),
+            "registration_status": analysis.get("registration_status"),
+            "coverage_fraction": analysis.get("coverage_fraction"),
+            "sensors_used": analysis.get("n_sensors"),
+        }
+
+    return Branch(
+        name="spatial_query",
+        route=route,
+        ui={"mode": "spatial", "panel": "viewer", "viewer_type": "splat",
+            "overlay": "sensor_heatmap", "metrics": list(route.metrics), "transition": "fade"},
+        timescale="spatial",
+        lab_name=lab_name,
+        llm_used=True,
+        prepare=lambda: prepare_spatial_query(question, lab_name),
+        run_sync=_run,
+        open_stream=lambda prepared: stream_spatial_tokens(
+            user_question=question, space=lab_name, role=role, prepared=prepared
+        ),
+        status_before_prepare=("building_field", "Interpolating the sensor field…"),
+        stream_meta_update=_meta_update,
+    )
+
+
 def _fetch_live_sensor_data(
     question: str, lab_name: Optional[str], route: RoutePlan, role: str = ROLE_DEFAULT
 ) -> Optional[Dict[str, Any]]:
@@ -634,6 +697,8 @@ def _plan_unroled_branch(
         return _ifc_branch(route, question, ctx.role)
     if executor == RouteExecutor.SENSOR_INSPECTION:
         return _sensor_branch(route, question, ctx.effective_lab, ctx.role)
+    if executor == RouteExecutor.SPATIAL_QUERY:
+        return _spatial_branch(route, question, ctx.effective_lab, ctx.role)
     if route.intent == IntentType.UNKNOWN_FALLBACK:
         return _unknown_branch(route)
     if executor == RouteExecutor.KNOWLEDGE_QA:
