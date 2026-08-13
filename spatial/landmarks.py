@@ -116,9 +116,29 @@ class Landmark:
         return len(set(self.views)) < 2
 
     @property
+    def contested(self) -> bool:
+        """Other labels were proposed at this location and together outweigh the winner.
+
+        Separate from corroboration on purpose. ``views`` already counts only the cameras
+        that voted for the WINNING label, so a landmark can be strongly corroborated and
+        contested at once: the two doors in this lab were each seen as a door from three
+        independent cameras, while the 1.6 m merge radius also swept in nearby whiteboard
+        and wall detections that diluted the vote to 0.4-0.5.
+        """
+        return self.label_agreement < 0.5
+
+    @property
     def corroborated(self) -> bool:
-        """Seen from more than one camera AND agreed on. The bar for naming it in an answer."""
-        return not self.single_view and self.label_agreement >= 0.6
+        """Was the winning label seen from more than one camera? The bar for naming it.
+
+        This deliberately does NOT require high ``label_agreement``. An earlier version did
+        (``>= 0.6``) and it suppressed both real doors — three-camera detections at the
+        exact same spot — because their cluster also contained other objects. Agreement
+        measures how crowded the neighbourhood is; it is not evidence against the thing
+        that was actually seen three times. Crowding is reported via ``contested`` and the
+        answer hedges accordingly, rather than the landmark vanishing.
+        """
+        return not self.single_view
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -134,6 +154,7 @@ class Landmark:
             "alternatives": list(self.alternatives),
             "single_view": self.single_view,
             "corroborated": self.corroborated,
+            "contested": self.contested,
         }
 
     @staticmethod

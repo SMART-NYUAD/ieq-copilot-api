@@ -638,6 +638,16 @@ def build_context_text(question: str, analysis: Dict[str, Any]) -> str:
             lines.append("")
     elif qt == "region_query":
         r, st = analysis["regions"][0], analysis["region_stats"][0]
+        if r.get("landmark_contested"):
+            alts = ", ".join(r.get("landmark_alternatives") or []) or "other objects"
+            lines += [
+                f"NOTE ON THE PLACE NAME: '{r['label']}' was identified from "
+                f"{r.get('landmark_views', 0)} camera views, but other objects ({alts}) were "
+                "also detected at that spot. The LOCATION is sound; what it is CALLED is "
+                "less certain. Hedge the name (e.g. \"around what looks like the "
+                f"{r['label'].replace('near the ', '')}\"), never the measured values.",
+                "",
+            ]
         if not st["covered"]:
             lines += [f"Region '{r['label']}': no sensor coverage — no estimate available.", ""]
         elif flat:
@@ -727,7 +737,17 @@ def build_render_payload(analysis: Dict[str, Any]) -> Dict[str, Any]:
         return payload
 
     payload["available"] = True
-    payload["grid"] = analysis.get("grid")
+    # The grid is deliberately NOT here. It is ~200 cells per metric and belongs to the map,
+    # which a viewer fetches once from /spatial/scene; a chat reply only needs to say what
+    # to highlight. Shipping it per answer would put a few hundred numbers into every
+    # conversation turn, including the ones the frontend persists.
+    grid = analysis.get("grid") or {}
+    payload["grid_summary"] = {
+        "coverage_fraction": grid.get("covered_fraction"),
+        "value_min": grid.get("value_min"),
+        "value_max": grid.get("value_max"),
+        "resolution_m": grid.get("resolution_m"),
+    }
     payload["regions"] = analysis.get("regions", [])
     focus = analysis.get("extremum_of_interest") or analysis.get("extremum_max")
     if focus:

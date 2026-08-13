@@ -38,14 +38,30 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 CONFIG_PATH = Path(__file__).resolve().parent / "lab_config.json"
 
 
+# The capture loads lying down and the viewer stands it up with a 270-degree rotation
+# about X (`SPLAT_TEMP_TILT_X` in the frontend's splat/splatCamera.ts). Reproducing that
+# exact rotation here is what keeps the server's coordinates and the user's screen talking
+# about the same place.
+#
+#     R_x(270) : (x, y, z) -> (x, z, -y)
+#
+# The sign on the depth axis is the whole point. An earlier version relabelled the axes
+# without it — (x, y, z) -> (x, z, y) — which is a MIRROR of the room, not a rotation. It
+# survived every check that looked at extents, because a mirrored room has identical
+# extents, and it put every landmark on the wrong end of the lab: the two doors came out at
+# z = -5.48 when they are at z = +5.48. Nothing but a correspondence catches that, and the
+# frontend's rotation constant is the correspondence.
+SPLAT_TILT_X_DEG = 270.0
+
+
 def splat_to_room(p: Sequence[float]) -> Tuple[float, float, float]:
-    """Splat frame (Z-up) -> room space (Y-up). Pure axis relabel; no scale, no offset."""
-    return (float(p[0]), float(p[2]), float(p[1]))
+    """Splat frame (Z-up, as captured) -> room space (Y-up), via R_x(270)."""
+    return (float(p[0]), float(p[2]), -float(p[1]))
 
 
 def room_to_splat(p: Sequence[float]) -> Tuple[float, float, float]:
-    """Room space (Y-up) -> splat frame (Z-up)."""
-    return (float(p[0]), float(p[2]), float(p[1]))
+    """Room space (Y-up) -> splat frame (Z-up). Inverse of :func:`splat_to_room`."""
+    return (float(p[0]), -float(p[2]), float(p[1]))
 
 
 @dataclass(frozen=True)

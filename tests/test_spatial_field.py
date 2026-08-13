@@ -9,6 +9,7 @@ in ``tests/spatial_eval.py``, the same arrangement as ``router_eval``/``retrieva
 from __future__ import annotations
 
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 
 from executors.spatial_executor import (
@@ -274,12 +275,37 @@ class PlaceVocabularyTests(unittest.TestCase):
         self.assertFalse(region.resolved)
         self.assertEqual(region.reason, "landmark_not_corroborated")
 
-    def test_contested_landmark_is_not_namable(self):
-        """Cameras that saw a thing but disagreed what it is cannot name it."""
+    def test_contested_landmark_resolves_but_is_flagged(self):
+        """A crowded neighbourhood hedges the NAME, it does not delete the place.
+
+        An earlier rule required label_agreement >= 0.6 to name a landmark, and it
+        suppressed both of this lab's real doors — three-camera detections at the same
+        spot — because the merge radius had also swept in nearby detections. Views are
+        counted for the winning label only, so multi-view support is the evidence; the
+        agreement figure says how contested the spot is, which is a caveat, not a refusal.
+        """
         lm = self._landmark("workbench", (2.0, 3.0, 1.2), ["v1", "v2"], agreement=0.4)
         region = resolve_region("how is the air near the workbench?", _frame(), None, [lm])
-        self.assertFalse(region.resolved)
-        self.assertEqual(region.reason, "landmark_not_corroborated")
+        self.assertTrue(region.resolved)
+        self.assertTrue(region.landmark_contested)
+        self.assertEqual(region.landmark_views, 2)
+
+    def test_contested_landmark_hedges_the_name_in_the_evidence(self):
+        """The flag has to reach the prompt, or it changes nothing the reader sees."""
+        from spatial.landmarks import Landmark
+        devices = [_device(i + 1, "temperature", 24.0 + i) for i in range(4)]
+        lm = Landmark(key="workbench", label="workbench", position_m=(4.0, 6.0, 1.2),
+                      radius_m=1.5, views=["v1", "v2"], detections=2,
+                      vlm_confidence=0.8, label_agreement=0.4)
+        with unittest.mock.patch(
+            "executors.spatial_executor.load_landmarks", return_value=[lm]
+        ), unittest.mock.patch(
+            "executors.spatial_executor.load_lab_space", return_value=None
+        ):
+            q = "is it warmer near the workbench?"
+            text = build_context_text(q, analyse(q, devices, _registration(), now=NOW))
+        self.assertIn("NOTE ON THE PLACE NAME", text)
+        self.assertIn("Hedge the name", text)
 
     def test_a_weak_landmark_match_never_silently_widens_to_the_room(self):
         """Falling through every tier answers room-wide as though it were about the object."""

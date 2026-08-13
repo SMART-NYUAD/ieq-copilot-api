@@ -62,6 +62,10 @@ class Region:
     landmark_key: Optional[str] = None
     landmark_views: int = 0
     landmark_confidence: float = 0.0
+    # Other objects were detected at this location too. The place is real (multi-view), but
+    # what it is called is less certain, and the answer should hedge the NAME not the value.
+    landmark_contested: bool = False
+    landmark_alternatives: List[str] = dc_field(default_factory=list)
 
     def sample_points(self, resolution_m: float = 0.5, max_points: int = 400) -> List[Tuple[float, float]]:
         """Grid points inside the region, for summarising the field over it."""
@@ -92,6 +96,8 @@ class Region:
             "landmark_key": self.landmark_key,
             "landmark_views": self.landmark_views,
             "landmark_confidence": round(self.landmark_confidence, 3) if self.landmark_confidence else 0.0,
+            "landmark_contested": self.landmark_contested,
+            "landmark_alternatives": list(self.landmark_alternatives),
         }
 
 
@@ -245,6 +251,8 @@ def _landmark_region(lm, frame: Frame) -> Region:
         bounds_m=(x - r, z - r, x + r, z + r), source="splat_landmark",
         landmark_key=lm.key, landmark_views=len(set(lm.views)),
         landmark_confidence=lm.vlm_confidence,
+        landmark_contested=bool(getattr(lm, "contested", False)),
+        landmark_alternatives=list(getattr(lm, "alternatives", []) or []),
     )
 
 

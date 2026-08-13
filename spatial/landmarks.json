@@ -5,8 +5,9 @@
     "gaussian_count": 3727503,
     "vlm_model": "qwen3-vl:8b",
     "views_used": 12,
-    "frame": "room space (x right, y up, z depth); see spatial/lab_config.json",
-    "review_note": "Model-generated. Correct or delete wrong labels by hand; entries flagged single_view were seen by only one camera and are the least corroborated."
+    "frame": "room space (x right, y up, z depth), obtained from the capture by R_x(270) matching the viewer's SPLAT_TEMP_TILT_X",
+    "review_note": "Model-generated. Correct or delete wrong labels by hand; entries flagged single_view were seen by only one camera and are the least corroborated.",
+    "corrected": "z sign fixed to match R_x(270); the prior relabel was a mirror"
   },
   "landmarks": [
     {
@@ -15,7 +16,7 @@
       "position_m": [
         1.104,
         0.572,
-        3.652
+        -3.652
       ],
       "radius_m": 1.4,
       "views": [
@@ -42,7 +43,7 @@
       "position_m": [
         -0.744,
         0.773,
-        3.835
+        -3.835
       ],
       "radius_m": 1.0,
       "views": [
@@ -68,7 +69,7 @@
       "position_m": [
         2.056,
         1.17,
-        -5.476
+        5.476
       ],
       "radius_m": 1.0,
       "views": [
@@ -93,7 +94,7 @@
       "position_m": [
         1.114,
         1.239,
-        -5.48
+        5.48
       ],
       "radius_m": 1.0,
       "views": [
@@ -119,7 +120,7 @@
       "position_m": [
         3.153,
         1.492,
-        1.661
+        -1.661
       ],
       "radius_m": 1.0,
       "views": [
@@ -144,7 +145,7 @@
       "position_m": [
         2.792,
         0.72,
-        -1.675
+        1.675
       ],
       "radius_m": 1.16,
       "views": [
@@ -169,7 +170,7 @@
       "position_m": [
         -4.102,
         1.566,
-        -3.531
+        3.531
       ],
       "radius_m": 1.12,
       "views": [
@@ -193,7 +194,7 @@
       "position_m": [
         3.634,
         1.181,
-        3.059
+        -3.059
       ],
       "radius_m": 1.0,
       "views": [
@@ -214,7 +215,7 @@
       "position_m": [
         -2.015,
         0.982,
-        -1.498
+        1.498
       ],
       "radius_m": 1.22,
       "views": [
@@ -237,7 +238,7 @@
       "position_m": [
         3.415,
         1.362,
-        -2.98
+        2.98
       ],
       "radius_m": 1.48,
       "views": [
@@ -262,7 +263,7 @@
       "position_m": [
         -3.433,
         0.91,
-        2.23
+        -2.23
       ],
       "radius_m": 1.0,
       "views": [
@@ -287,7 +288,7 @@
       "position_m": [
         -1.093,
         1.832,
-        -5.448
+        5.448
       ],
       "radius_m": 1.0,
       "views": [
@@ -312,7 +313,7 @@
       "position_m": [
         -4.142,
         1.305,
-        -1.159
+        1.159
       ],
       "radius_m": 1.0,
       "views": [
@@ -332,7 +333,7 @@
       "position_m": [
         -4.138,
         1.597,
-        -0.091
+        0.091
       ],
       "radius_m": 1.0,
       "views": [
@@ -354,7 +355,7 @@
       "position_m": [
         -1.671,
         0.772,
-        1.137
+        -1.137
       ],
       "radius_m": 1.0,
       "views": [
@@ -374,7 +375,7 @@
       "position_m": [
         -0.692,
         1.163,
-        -2.432
+        2.432
       ],
       "radius_m": 1.0,
       "views": [

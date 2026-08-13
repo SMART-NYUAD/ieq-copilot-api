@@ -87,6 +87,7 @@ async def query_cards(request: QueryRequest, caller_id: str = Depends(require_ap
             conversation_id=ctx.conversation_id,
             turn_index=turn_index,
             metadata=metadata,
+            data=result.get("data"),
             footnotes=list(result.get("footnotes") or []),
             citation_sources=list(result.get("citation_sources") or []),
         )
