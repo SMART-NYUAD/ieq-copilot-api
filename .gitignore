@@ -63,3 +63,8 @@ Thumbs.db
 data/
 # Locally materialised embedding weights (see scripts/download_embedding_model.py)
 models/
+
+# Answer-eval run artifacts and judge cache — outputs, not inputs. The inputs
+# (cases, cassette fixtures, the kit) are tracked; a scored run is reproducible
+# from them, and big_run.json alone is 15 MB.
+tests/answer_eval_runs/
