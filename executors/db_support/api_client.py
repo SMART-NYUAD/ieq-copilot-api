@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 import httpx
 
 from core_settings import predictions_api_base_url, sensor_api_base_url
-from executors.db_support.time_windows import granularity_hours_for_window
+from executors.db_support.time_windows import granularity_hours_for_window, now as _now
 
 # Host URLs resolve through core_settings (``SENSOR_API_BASE_URL`` for latest readings /
 # agg-summaries, ``PREDICTIONS_API_BASE_URL`` for forecasts) so they are configurable per
@@ -159,8 +159,15 @@ def _resolve_interval_hours(
 
 
 def _default_window(window_start: Optional[datetime], window_end: Optional[datetime]) -> Tuple[datetime, datetime]:
-    """Fill in a sensible default window (last 24h) when bounds are missing."""
-    end = window_end or datetime.now(tz=timezone.utc)
+    """Fill in a sensible default window (last 24h) when bounds are missing.
+
+    Reads ``time_windows.now`` rather than ``datetime.now`` — it is the only clock (see its
+    docstring). A second clock here was invisible until the answer-quality benchmark tried
+    to freeze the system: these two call sites produced request windows that moved between
+    the recording and the replay, so their responses could never be found in the cassette
+    and the evidence silently degraded to whatever the failure path returned.
+    """
+    end = window_end or _now().astimezone(timezone.utc)
     start = window_start or (end - timedelta(hours=24))
     return start, end
 
@@ -415,7 +422,7 @@ def fetch_ieq_latest_with_subindices(slug: str, lookback_hours: int = 48) -> Dic
     The API returns newest-first; we pick the reading with the latest bucket.
     """
     score_types = {"iaq": "IAQ", "itc": "ITC", "iac": "IAC", "iil": "IIL"}
-    window_end = datetime.now(tz=timezone.utc)
+    window_end = _now().astimezone(timezone.utc)   # the one clock — see _default_window
     window_start = window_end - timedelta(hours=lookback_hours)
     responses = _run_parallel_tasks(
         {

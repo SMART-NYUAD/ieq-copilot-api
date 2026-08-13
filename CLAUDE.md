@@ -43,6 +43,20 @@ python tests/retrieval_eval.py --probe-sweep  # ivfflat recall diagnostic
 python tests/retrieval_eval.py --ablate       # bge query-prefix ablation
 ```
 
+**Score the end-to-end answer against a frozen snapshot** (network by design):
+```bash
+python tests/answer_eval.py --record aug12_afternoon   # freeze the sensor API at one instant
+python tests/answer_eval.py --snapshot aug12_afternoon # deterministic scorers only (free)
+python tests/answer_eval.py --snapshot aug12_afternoon --judge --budget 10   # + LLM judge
+python tests/answer_eval.py --snapshot aug12_afternoon --oracle-routing      # attribution ablation
+```
+This is the only thing that measures what the user actually reads. `router_eval` scores the
+plan and `retrieval_eval` scores the cards; neither notices an answer that states a number
+absent from the evidence, drops a metric the assessment flagged, binds a citation marker to
+nothing, or is written for the wrong reader. Cases live in `tests/answer_eval_cases.json`
+and the machinery in `tests/answer_eval_kit/` — see its `__init__` for the module map, and
+`## Answer-quality benchmark` below for why the pieces are shaped the way they are.
+
 **Score the router prompt against the live LLM** (network by design — not part of `discover`):
 ```bash
 python tests/router_eval.py                  # golden router cases + golden conversation
@@ -595,6 +609,59 @@ Two guideline records carry a NULL `threshold_value` **on purpose** and must not
 - Every streaming path terminates with `done`, even on failure — an executor that loses its LLM emits its deterministic fallback text first, and route-level failures go through `runtime_errors.stream_error_payload` (which emits `error` + `done`). A client must never be left waiting on a silent stream.
 - `ConversationContext` is immutable (`frozen=True`) and built once per turn.
 - Conversations are owned by the authenticated caller (`storage/conversation_store.py`). Anything that reads or writes turns passes the caller id through; reusing another caller's `conversation_id` raises `ConversationAccessError` → HTTP 403.
+
+## Answer-quality benchmark
+
+`tests/answer_eval.py` + `tests/answer_eval_kit/` score the **end-to-end answer**. The two
+existing runners score decisions — `router_eval` the plan, `retrieval_eval` the cards — and
+between them they cannot see the failure mode that motivated most of this file: an answer
+produced from a correct plan over correct evidence that still says something the evidence
+does not.
+
+**The evidence envelope is the ground truth, and it is captured rather than written down.**
+Expected values are deliberately absent from `answer_eval_cases.json`. A hand-copied "PM2.5
+averaged 9.19" is wrong an hour later, and a case set full of stale numbers is a case set
+nobody re-runs. Instead `answer_eval_kit/envelope.py` wraps the one function on each
+executor path that assembles the model's context (`_build_db_context_data`,
+`build_knowledge_grounding`, the two `_build_prompt`s) and keeps the exact string the model
+was given. Every answer metric is then a comparison against that string, so the scorer
+cannot disagree with the system about what the evidence was, and the case set stays valid
+as the building changes.
+
+**A benchmark over live data needs the clock frozen as well as the data.**
+`answer_eval_kit/cassette.py` records every sensor/predictions `GET` at the HTTP layer —
+the same seam `fake_sensor_api` uses, so `api_client`'s row conversion and merging still run
+for real — and pins `time_windows.now()` to the recording instant. Freezing only the data
+does not work: "today" resolves to a different window on every run, so the replayed requests
+would ask for windows nobody recorded. A replay miss is a hard error, never a passthrough,
+because a case that quietly reached the live API would be scored against data nobody has.
+
+**Deterministic first; the judge gets only what has no test.** `scorers.py` decides
+everything decidable by comparison — every number in the answer traced to the envelope,
+citation markers resolved, metrics the assessment flagged actually named, UI parameters,
+role contracts, sync/stream parity, abstention, access control. `judge.py` covers what is
+genuinely model-shaped: claim-level entailment, whether the question asked was the question
+answered, role fit. Two properties make the judged half auditable rather than decorative:
+every SUPPORTED claim must quote the envelope **verbatim** and the quote is checked by string
+search (`judge_quote_validity` is a measurement of the judge, obtained free), and the judge
+is also asked about numbers the deterministic tracer already decides, so their agreement is
+an external validity check requiring no human labels (`concordance` — the tracer wins).
+
+**Claim-level binary, never a 1–5 scale.** Likert judges cluster and the resolution that
+survives is largely answer length, which would penalise `occupant` and `executive` exactly
+where their contract is being met. The faithfulness rubric is also blind to the role, so a
+judge cannot excuse an unsupported claim as audience-appropriate; role is judged separately,
+where it is the subject.
+
+The scorecard aggregates Σnumerator/Σdenominator with a **case-clustered** bootstrap CI
+(`stats.py`): a case contributes many correlated claims, and resampling observations rather
+than cases would report intervals several times too narrow. `stats.py` also carries the
+agreement statistics (κ and Gwet's AC1 — report both; κ collapses under the high prevalence a
+working system produces), BH-FDR for reporting many metrics at once, and the ARES-style PPI
+estimator for the day human labels exist.
+
+Like the other two runners it is network-dependent by design and deliberately not
+`test_`-prefixed. A bug in an answer belongs here as a case first.
 
 ## Routing Preference
 
